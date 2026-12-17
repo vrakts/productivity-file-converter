@@ -1,0 +1,1091 @@
+import 'dart:convert';
+import 'dart:math' as math;
+import 'dart:typed_data';
+
+import 'package:archive/archive.dart';
+
+import '../doc_model.dart';
+import '../util.dart';
+import 'codepages.dart';
+
+/// Extracts text from PDF files (pure Dart, best effort).
+///
+/// Handles compressed streams, object streams, ToUnicode maps, simple font
+/// encodings and form XObjects. Paragraphs and headings are rebuilt from the
+/// position and size of the text. Scanned PDFs (images only) contain no text
+/// and need OCR, which is out of scope.
+class PdfReader {
+  DocModel read(Uint8List bytes, String title) {
+    final pdf = _Pdf(bytes);
+    if (pdf.encrypted) {
+      throw ConversionException('Encrypted PDF files are not supported.');
+    }
+    final pages = pdf.pages();
+    if (pages.isEmpty) throw ConversionException('No pages found in the PDF.');
+    final blocks = <DocBlock>[];
+    final allLines = <List<_Line>>[];
+    for (final page in pages) {
+      allLines.add(_PageText(pdf, page).extract());
+    }
+    // Body font size = most common size, weighted by text length.
+    final sizes = <int, int>{};
+    for (final l in allLines.expand((x) => x)) {
+      final k = l.size.round();
+      sizes[k] = (sizes[k] ?? 0) + l.text.length;
+    }
+    final body = sizes.isEmpty
+        ? 12.0
+        : sizes.entries.reduce((a, b) => a.value >= b.value ? a : b).key.toDouble();
+
+    for (final (pi, lines) in allLines.indexed) {
+      if (pi > 0) blocks.add(const PageBreakBlock());
+      blocks.addAll(_paragraphs(lines, body));
+    }
+    if (blocks.every((b) => b is PageBreakBlock)) {
+      throw ScannedPdfException();
+    }
+    return DocModel(title: pdf.title ?? title, sections: [DocSection(SectionKind.page, blocks)]);
+  }
+
+  static final _pageNumber = RegExp(
+      r'^((page|σελίδα|σελ\.)\s*)?\d{1,4}(\s*(/|of|από|-)\s*\d{1,4})?$',
+      caseSensitive: false);
+
+  List<DocBlock> _paragraphs(List<_Line> lines, double body) {
+    final out = <DocBlock>[];
+    final para = StringBuffer();
+    double? lastY;
+    double lastSize = body;
+    var paraHeading = 0;
+
+    void flush() {
+      final t = para.toString().trim();
+      if (t.isNotEmpty) {
+        if (paraHeading > 0) {
+          out.add(HeadingBlock(paraHeading, [TextRun(t)]));
+        } else {
+          final bullet = RegExp(r'^([•▪◦●■]\s*|[\-–*]\s+)(.*)$', dotAll: true).firstMatch(t);
+          final number = RegExp(r'^(\d{1,3}[.)])\s+(.*)$', dotAll: true).firstMatch(t);
+          if (bullet != null) {
+            out.add(ListItemBlock.text(bullet.group(2)!));
+          } else if (number != null && t.length < 400) {
+            out.add(ListItemBlock.text(number.group(2)!, ordered: true));
+          } else {
+            out.add(ParagraphBlock.text(t));
+          }
+        }
+      }
+      para.clear();
+    }
+
+    final tableRows = <List<Cell>>[];
+    void flushTable() {
+      if (tableRows.isEmpty) return;
+      if (tableRows.length == 1) {
+        out.add(ParagraphBlock.text(tableRows.first.map((c) => c.text).join(' ')));
+      } else {
+        out.add(TableBlock(List.of(tableRows), headerRow: false));
+      }
+      tableRows.clear();
+    }
+
+    for (final l in lines) {
+      final text = l.text.trimRight();
+      if (text.trim().isEmpty || _pageNumber.hasMatch(text.trim())) continue;
+      if (text.trim().contains('\t')) {
+        flush();
+        final gapOk = lastY == null || (lastY - l.y).abs() < l.size * 3;
+        if (!gapOk) flushTable();
+        tableRows.add([for (final c in text.trim().split(RegExp(r'\t+'))) Cell.auto(c.trim())]);
+        lastY = l.y;
+        lastSize = l.size;
+        paraHeading = -1;
+        continue;
+      }
+      flushTable();
+      final level = l.size >= body * 1.6
+          ? 1
+          : l.size >= body * 1.3
+              ? 2
+              : l.size >= body * 1.12
+                  ? 3
+                  : 0;
+      final gap = lastY == null ? 0.0 : (lastY - l.y).abs();
+      final newPara = lastY == null ||
+          gap > (lastSize > l.size ? lastSize : l.size) * 1.65 ||
+          level != paraHeading ||
+          RegExp(r'^([•▪◦●■]|([\-–*]|\d{1,3}[.)])\s)').hasMatch(text.trimLeft());
+      if (newPara) {
+        flush();
+        paraHeading = level;
+        para.write(text.trimLeft());
+      } else {
+        final cur = para.toString();
+        if (cur.endsWith('-') && cur.length > 1 && RegExp(r'\w').hasMatch(cur[cur.length - 2])) {
+          para.clear();
+          para.write(cur.substring(0, cur.length - 1));
+          para.write(text.trimLeft());
+        } else {
+          para.write(' ');
+          para.write(text.trimLeft());
+        }
+      }
+      lastY = l.y;
+      lastSize = l.size;
+    }
+    flush();
+    flushTable();
+    return out;
+  }
+}
+
+/// The PDF has pages but no text layer (a scan): it needs OCR.
+class ScannedPdfException extends ConversionException {
+  ScannedPdfException()
+      : super('This PDF contains no extractable text (it is probably a scanned image).');
+}
+
+// ----------------------------------------------------------------- objects
+
+class _Ref {
+  const _Ref(this.n);
+  final int n;
+}
+
+class _Name {
+  const _Name(this.v);
+  final String v;
+  @override
+  String toString() => v;
+}
+
+class _Str {
+  const _Str(this.bytes);
+  final List<int> bytes;
+}
+
+class _Op {
+  const _Op(this.v);
+  final String v;
+}
+
+class _Stream {
+  _Stream(this.dict, this.raw);
+  final Map<String, Object?> dict;
+  final List<int> raw;
+}
+
+bool _isWs(int c) => c == 32 || c == 10 || c == 13 || c == 9 || c == 12 || c == 0;
+bool _isDelim(int c) =>
+    c == 40 || c == 41 || c == 60 || c == 62 || c == 91 || c == 93 || c == 123 || c == 125 ||
+    c == 47 || c == 37;
+
+class _Lexer {
+  _Lexer(this.b, [this.pos = 0]);
+  final List<int> b;
+  int pos;
+
+  void skipWs() {
+    while (pos < b.length) {
+      final c = b[pos];
+      if (_isWs(c)) {
+        pos++;
+      } else if (c == 37) {
+        while (pos < b.length && b[pos] != 10 && b[pos] != 13) {
+          pos++;
+        }
+      } else {
+        break;
+      }
+    }
+  }
+
+  bool get atEnd {
+    skipWs();
+    return pos >= b.length;
+  }
+
+  /// Reads one object. Returns `_Op` for bare keywords (content streams).
+  Object? next() {
+    skipWs();
+    if (pos >= b.length) return null;
+    final c = b[pos];
+    if (c == 47) {
+      pos++;
+      final start = pos;
+      while (pos < b.length && !_isWs(b[pos]) && !_isDelim(b[pos])) {
+        pos++;
+      }
+      var name = latin1.decode(b.sublist(start, pos));
+      if (name.contains('#')) {
+        name = name.replaceAllMapped(RegExp(r'#([0-9A-Fa-f]{2})'),
+            (m) => String.fromCharCode(int.parse(m.group(1)!, radix: 16)));
+      }
+      return _Name(name);
+    }
+    if (c == 40) return _literal();
+    if (c == 60) {
+      if (pos + 1 < b.length && b[pos + 1] == 60) {
+        pos += 2;
+        final map = <String, Object?>{};
+        while (true) {
+          skipWs();
+          if (pos >= b.length) break;
+          if (b[pos] == 62 && pos + 1 < b.length && b[pos + 1] == 62) {
+            pos += 2;
+            break;
+          }
+          final k = next();
+          if (k is! _Name) {
+            if (k == null) break;
+            continue;
+          }
+          map[k.v] = next();
+        }
+        return map;
+      }
+      pos++;
+      final hex = StringBuffer();
+      while (pos < b.length && b[pos] != 62) {
+        if (!_isWs(b[pos])) hex.writeCharCode(b[pos]);
+        pos++;
+      }
+      pos++;
+      var h = hex.toString();
+      if (h.length.isOdd) h += '0';
+      final out = <int>[];
+      for (var i = 0; i + 1 < h.length; i += 2) {
+        out.add(int.tryParse(h.substring(i, i + 2), radix: 16) ?? 0);
+      }
+      return _Str(out);
+    }
+    if (c == 91) {
+      pos++;
+      final list = <Object?>[];
+      while (true) {
+        skipWs();
+        if (pos >= b.length) break;
+        if (b[pos] == 93) {
+          pos++;
+          break;
+        }
+        list.add(next());
+      }
+      return list;
+    }
+    if (c == 93 || c == 62 || c == 41 || c == 123 || c == 125) {
+      pos++;
+      return _Op(String.fromCharCode(c));
+    }
+    // Number, ref, or keyword.
+    final start = pos;
+    while (pos < b.length && !_isWs(b[pos]) && !_isDelim(b[pos])) {
+      pos++;
+    }
+    final tok = latin1.decode(b.sublist(start, pos));
+    final n = num.tryParse(tok);
+    if (n != null) {
+      // Lookahead for "G R".
+      if (n is int) {
+        final save = pos;
+        final m = RegExp(r'^\s+(\d+)\s+R(?![A-Za-z])').firstMatch(
+            latin1.decode(b.sublist(pos, (pos + 24).clamp(0, b.length))));
+        if (m != null) {
+          pos = save + m.end;
+          return _Ref(n);
+        }
+      }
+      return n;
+    }
+    if (tok.startsWith('.') || tok.startsWith('-.')) {
+      return num.tryParse(tok.replaceFirst('.', '0.')) ?? 0;
+    }
+    return switch (tok) {
+      'true' => true,
+      'false' => false,
+      'null' => null,
+      _ => _Op(tok),
+    };
+  }
+
+  _Str _literal() {
+    pos++;
+    final out = <int>[];
+    var depth = 1;
+    while (pos < b.length) {
+      final c = b[pos++];
+      if (c == 92) {
+        if (pos >= b.length) break;
+        final e = b[pos++];
+        switch (e) {
+          case 110:
+            out.add(10);
+          case 114:
+            out.add(13);
+          case 116:
+            out.add(9);
+          case 98:
+            out.add(8);
+          case 102:
+            out.add(12);
+          case 13:
+            if (pos < b.length && b[pos] == 10) pos++;
+          case 10:
+            break;
+          default:
+            if (e >= 48 && e <= 55) {
+              var v = e - 48;
+              for (var k = 0; k < 2 && pos < b.length && b[pos] >= 48 && b[pos] <= 55; k++) {
+                v = v * 8 + (b[pos++] - 48);
+              }
+              out.add(v & 0xFF);
+            } else {
+              out.add(e);
+            }
+        }
+      } else if (c == 40) {
+        depth++;
+        out.add(c);
+      } else if (c == 41) {
+        depth--;
+        if (depth == 0) break;
+        out.add(c);
+      } else {
+        out.add(c);
+      }
+    }
+    return _Str(out);
+  }
+}
+
+class _Pdf {
+  _Pdf(this.bytes) {
+    _scan();
+  }
+
+  final Uint8List bytes;
+  final objects = <int, Object?>{};
+  bool encrypted = false;
+  String? title;
+  Map<String, Object?>? _root;
+
+  void _scan() {
+    final text = latin1.decode(bytes);
+    if (!text.startsWith('%PDF') && !text.substring(0, text.length.clamp(0, 1024)).contains('%PDF')) {
+      throw ConversionException('Not a PDF file.');
+    }
+    final objRe = RegExp(r'(\d+)\s+(\d+)\s+obj\b');
+    final streams = <_Stream>[];
+    for (final m in objRe.allMatches(text)) {
+      final id = int.parse(m.group(1)!);
+      final lx = _Lexer(bytes, m.end);
+      Object? v;
+      try {
+        v = lx.next();
+      } catch (_) {
+        continue;
+      }
+      if (v is Map<String, Object?>) {
+        lx.skipWs();
+        if (text.startsWith('stream', lx.pos)) {
+          var start = lx.pos + 6;
+          if (start < bytes.length && bytes[start] == 13) start++;
+          if (start < bytes.length && bytes[start] == 10) start++;
+          final len = v['Length'];
+          var end = -1;
+          if (len is int && start + len <= bytes.length) {
+            final after = text.substring(start + len, (start + len + 20).clamp(0, text.length));
+            if (after.trimLeft().startsWith('endstream')) end = start + len;
+          }
+          if (end < 0) {
+            end = text.indexOf('endstream', start);
+            if (end < 0) end = bytes.length;
+            while (end > start && (bytes[end - 1] == 10 || bytes[end - 1] == 13)) {
+              end--;
+            }
+          }
+          final s = _Stream(v, Uint8List.sublistView(bytes, start, end));
+          objects[id] = s;
+          streams.add(s);
+          continue;
+        }
+      }
+      objects[id] = v;
+    }
+    // Object streams.
+    for (final s in streams) {
+      if (_nameOf(s.dict['Type']) != 'ObjStm') continue;
+      final data = decode(s);
+      if (data == null) continue;
+      final n = _int(s.dict['N']) ?? 0;
+      final first = _int(s.dict['First']) ?? 0;
+      final hdr = _Lexer(data);
+      final pairs = <(int, int)>[];
+      for (var k = 0; k < n; k++) {
+        final a = hdr.next();
+        final o = hdr.next();
+        if (a is int && o is int) pairs.add((a, o));
+      }
+      for (final (id, off) in pairs) {
+        if (objects.containsKey(id)) continue;
+        try {
+          objects[id] = _Lexer(data, first + off).next();
+        } catch (_) {}
+      }
+    }
+    // Trailer: last trailer dict or xref stream dict.
+    Map<String, Object?>? trailer;
+    final tIdx = text.lastIndexOf('trailer');
+    if (tIdx >= 0) {
+      final t = _Lexer(bytes, tIdx + 7).next();
+      if (t is Map<String, Object?>) trailer = t;
+    }
+    if (trailer == null || trailer['Root'] == null) {
+      for (final s in streams.reversed) {
+        if (_nameOf(s.dict['Type']) == 'XRef') {
+          trailer = s.dict;
+          break;
+        }
+      }
+    }
+    if (trailer != null) {
+      encrypted = trailer['Encrypt'] != null;
+      final root = resolve(trailer['Root']);
+      if (root is Map<String, Object?>) _root = root;
+      final info = resolve(trailer['Info']);
+      if (info is Map<String, Object?>) {
+        final t = resolve(info['Title']);
+        if (t is _Str) {
+          final s = decodePdfString(t.bytes).trim();
+          if (s.isNotEmpty) title = s;
+        }
+      }
+    }
+    _root ??= objects.values
+        .whereType<Map<String, Object?>>()
+        .where((d) => _nameOf(d['Type']) == 'Catalog')
+        .firstOrNull;
+  }
+
+  Object? resolve(Object? v, [int depth = 0]) {
+    if (v is _Ref && depth < 20) return resolve(objects[v.n], depth + 1);
+    return v;
+  }
+
+  Map<String, Object?>? dict(Object? v) {
+    final r = resolve(v);
+    if (r is Map<String, Object?>) return r;
+    if (r is _Stream) return r.dict;
+    return null;
+  }
+
+  List<Map<String, Object?>> pages() {
+    final out = <Map<String, Object?>>[];
+    final visited = <Object>{};
+    void walk(Object? node, Map<String, Object?> inherited) {
+      final d = dict(node);
+      if (d == null || !visited.add(d)) return;
+      final inh = {
+        ...inherited,
+        if (d['Resources'] != null) 'Resources': d['Resources'],
+      };
+      final kids = resolve(d['Kids']);
+      if (kids is List) {
+        for (final k in kids) {
+          walk(k, inh);
+        }
+      } else if (_nameOf(d['Type']) == 'Page' || d['Contents'] != null) {
+        out.add({...inh, ...d});
+      }
+    }
+
+    if (_root != null) walk(_root!['Pages'], const {});
+    if (out.isEmpty) {
+      // Fallback: every page object in file order.
+      for (final o in objects.values) {
+        if (o is Map<String, Object?> && _nameOf(o['Type']) == 'Page') out.add(o);
+      }
+    }
+    return out;
+  }
+
+  Uint8List? decode(_Stream s) {
+    var data = Uint8List.fromList(s.raw);
+    final f = resolve(s.dict['Filter']);
+    final filters = f is List ? f.map((x) => _nameOf(resolve(x))).toList() : [_nameOf(f)];
+    final p = resolve(s.dict['DecodeParms']);
+    final parms = p is List ? p.map(dict).toList() : [dict(p)];
+    for (var k = 0; k < filters.length; k++) {
+      final name = filters[k];
+      if (name == null) continue;
+      try {
+        switch (name) {
+          case 'FlateDecode' || 'Fl':
+            data = _inflate(data);
+            final pr = k < parms.length ? parms[k] : null;
+            final predictor = _int(pr?['Predictor']) ?? 1;
+            if (predictor >= 10) {
+              data = _pngUnpredict(data, _int(pr?['Columns']) ?? 1, _int(pr?['Colors']) ?? 1,
+                  _int(pr?['BitsPerComponent']) ?? 8);
+            }
+          case 'ASCIIHexDecode' || 'AHx':
+            data = _asciiHex(data);
+          case 'ASCII85Decode' || 'A85':
+            data = _ascii85(data);
+          default:
+            return null; // Images (DCT, JBIG2...) or unsupported.
+        }
+      } catch (_) {
+        return null;
+      }
+    }
+    return data;
+  }
+
+  static Uint8List _inflate(Uint8List data) {
+    try {
+      return ZLibDecoder().decodeBytes(data);
+    } catch (_) {
+      // Some writers omit the zlib header or checksum.
+      return Inflate(data.length > 2 ? data.sublist(2) : data).getBytes();
+    }
+  }
+
+  static Uint8List _pngUnpredict(Uint8List data, int columns, int colors, int bpc) {
+    final bpp = ((colors * bpc) / 8).ceil().clamp(1, 16);
+    final rowLen = ((columns * colors * bpc) / 8).ceil();
+    final out = BytesBuilder();
+    var prev = Uint8List(rowLen);
+    for (var i = 0; i + rowLen < data.length + 1 && i < data.length; i += rowLen + 1) {
+      final type = data[i];
+      final end = (i + 1 + rowLen).clamp(0, data.length);
+      final row = Uint8List(rowLen)..setRange(0, end - i - 1, data, i + 1);
+      for (var x = 0; x < rowLen; x++) {
+        final left = x >= bpp ? row[x - bpp] : 0;
+        final up = prev[x];
+        final ul = x >= bpp ? prev[x - bpp] : 0;
+        row[x] = switch (type) {
+          1 => (row[x] + left) & 0xFF,
+          2 => (row[x] + up) & 0xFF,
+          3 => (row[x] + ((left + up) >> 1)) & 0xFF,
+          4 => (row[x] + _paeth(left, up, ul)) & 0xFF,
+          _ => row[x],
+        };
+      }
+      out.add(row);
+      prev = row;
+    }
+    return out.toBytes();
+  }
+
+  static int _paeth(int a, int b, int c) {
+    final p = a + b - c;
+    final pa = (p - a).abs(), pb = (p - b).abs(), pc = (p - c).abs();
+    if (pa <= pb && pa <= pc) return a;
+    if (pb <= pc) return b;
+    return c;
+  }
+
+  static Uint8List _asciiHex(Uint8List d) {
+    final s = latin1.decode(d).replaceAll(RegExp(r'[^0-9A-Fa-f]'), '');
+    final out = <int>[];
+    for (var i = 0; i < s.length; i += 2) {
+      out.add(int.parse(i + 1 < s.length ? s.substring(i, i + 2) : '${s[i]}0', radix: 16));
+    }
+    return Uint8List.fromList(out);
+  }
+
+  static Uint8List _ascii85(Uint8List d) {
+    var s = latin1.decode(d).replaceAll(RegExp(r'\s'), '');
+    if (s.startsWith('<~')) s = s.substring(2);
+    final end = s.indexOf('~>');
+    if (end >= 0) s = s.substring(0, end);
+    final out = <int>[];
+    var group = <int>[];
+    for (final ch in s.codeUnits) {
+      if (ch == 122 && group.isEmpty) {
+        out.addAll([0, 0, 0, 0]);
+        continue;
+      }
+      group.add(ch - 33);
+      if (group.length == 5) {
+        var v = 0;
+        for (final g in group) {
+          v = v * 85 + g;
+        }
+        out.addAll([(v >> 24) & 255, (v >> 16) & 255, (v >> 8) & 255, v & 255]);
+        group = [];
+      }
+    }
+    if (group.isNotEmpty) {
+      final n = group.length;
+      while (group.length < 5) {
+        group.add(84);
+      }
+      var v = 0;
+      for (final g in group) {
+        v = v * 85 + g;
+      }
+      final bytes = [(v >> 24) & 255, (v >> 16) & 255, (v >> 8) & 255, v & 255];
+      out.addAll(bytes.take(n - 1));
+    }
+    return Uint8List.fromList(out);
+  }
+}
+
+String? _nameOf(Object? v) => v is _Name ? v.v : null;
+int? _int(Object? v) => v is num ? v.toInt() : null;
+double _num(Object? v) => v is num ? v.toDouble() : 0;
+
+/// Decodes a PDF text string (UTF-16BE with BOM, UTF-8 with BOM, or
+/// PDFDocEncoding approximated by cp1252).
+String decodePdfString(List<int> b) {
+  if (b.length >= 2 && b[0] == 0xFE && b[1] == 0xFF) {
+    final units = <int>[];
+    for (var i = 2; i + 1 < b.length; i += 2) {
+      units.add((b[i] << 8) | b[i + 1]);
+    }
+    return String.fromCharCodes(units);
+  }
+  if (b.length >= 3 && b[0] == 0xEF && b[1] == 0xBB && b[2] == 0xBF) {
+    return utf8.decode(b.sublist(3), allowMalformed: true);
+  }
+  return b.map((c) => decodeCodePage(c, 1252)).join();
+}
+
+// -------------------------------------------------------------------- fonts
+
+class _Font {
+  _Font(_Pdf pdf, Map<String, Object?>? d) {
+    if (d == null) return;
+    final subtype = _nameOf(d['Subtype']);
+    twoByte = subtype == 'Type0';
+    final tu = pdf.resolve(d['ToUnicode']);
+    if (tu is _Stream) {
+      final data = pdf.decode(tu);
+      if (data != null) _parseCMap(latin1.decode(data));
+    }
+    _readWidths(pdf, d);
+    final enc = pdf.resolve(d['Encoding']);
+    if (!twoByte) {
+      String? base;
+      if (enc is _Name) base = enc.v;
+      final ed = pdf.dict(enc);
+      if (ed != null) {
+        base = _nameOf(ed['BaseEncoding']);
+        final diffs = pdf.resolve(ed['Differences']);
+        if (diffs is List) {
+          var code = 0;
+          for (final x in diffs) {
+            if (x is int) {
+              code = x;
+            } else if (x is _Name) {
+              final u = glyphToUnicode(x.v);
+              if (u != null) _diff[code] = u;
+              code++;
+            }
+          }
+        }
+      }
+      macRoman = base == 'MacRomanEncoding';
+    } else if (enc is _Name && !enc.v.startsWith('Identity')) {
+      // A predefined CJK CMap; we cannot map it without data files.
+      unknownCMap = toUnicode.isEmpty;
+    }
+  }
+
+  void _readWidths(_Pdf pdf, Map<String, Object?> d) {
+    if (twoByte) {
+      final desc = pdf.resolve(d['DescendantFonts']);
+      final cid = desc is List && desc.isNotEmpty ? pdf.dict(desc.first) : null;
+      if (cid == null) return;
+      defaultWidth = _num(pdf.resolve(cid['DW'])) == 0 ? 1000 : _num(pdf.resolve(cid['DW']));
+      final w = pdf.resolve(cid['W']);
+      if (w is! List) return;
+      var i = 0;
+      while (i < w.length) {
+        final first = pdf.resolve(w[i]);
+        if (first is! num) break;
+        final next = i + 1 < w.length ? pdf.resolve(w[i + 1]) : null;
+        if (next is List) {
+          for (var k = 0; k < next.length; k++) {
+            _widths[first.toInt() + k] = _num(pdf.resolve(next[k]));
+          }
+          i += 2;
+        } else if (next is num && i + 2 < w.length) {
+          final width = _num(pdf.resolve(w[i + 2]));
+          for (var c = first.toInt(); c <= next.toInt() && c - first < 65536; c++) {
+            _widths[c] = width;
+          }
+          i += 3;
+        } else {
+          break;
+        }
+      }
+    } else {
+      final firstChar = _int(pdf.resolve(d['FirstChar'])) ?? 0;
+      final w = pdf.resolve(d['Widths']);
+      if (w is List) {
+        for (var k = 0; k < w.length; k++) {
+          _widths[firstChar + k] = _num(pdf.resolve(w[k]));
+        }
+      }
+      final fd = pdf.dict(d['FontDescriptor']);
+      final mw = _num(pdf.resolve(fd?['MissingWidth']));
+      defaultWidth = mw > 0 ? mw : 500;
+    }
+  }
+
+  final _widths = <int, double>{};
+  double defaultWidth = 500;
+
+  int get _len => codeLength ?? (twoByte ? 2 : 1);
+
+  /// Splits [b] into character codes.
+  List<int> codes(List<int> b) {
+    final out = <int>[];
+    final len = _len;
+    for (var i = 0; i < b.length; i += len) {
+      var code = 0;
+      for (var k = 0; k < len && i + k < b.length; k++) {
+        code = (code << 8) | b[i + k];
+      }
+      out.add(code);
+    }
+    return out;
+  }
+
+  /// Glyph width in text space units (1/1000 of the font size).
+  double width(int code) => _widths[code] ?? defaultWidth;
+
+  bool twoByte = false;
+  bool macRoman = false;
+  bool unknownCMap = false;
+  int? codeLength;
+  final toUnicode = <int, String>{};
+  final _diff = <int, String>{};
+
+  void _parseCMap(String s) {
+    final cs = RegExp(r'begincodespacerange\s*<([0-9A-Fa-f]+)>').firstMatch(s);
+    if (cs != null) codeLength = cs.group(1)!.length ~/ 2;
+    for (final block in RegExp(r'beginbfchar(.*?)endbfchar', dotAll: true).allMatches(s)) {
+      for (final m in RegExp(r'<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]*)>').allMatches(block.group(1)!)) {
+        toUnicode[int.parse(m.group(1)!, radix: 16)] = _hexUtf16(m.group(2)!);
+        codeLength ??= m.group(1)!.length ~/ 2;
+      }
+    }
+    for (final block in RegExp(r'beginbfrange(.*?)endbfrange', dotAll: true).allMatches(s)) {
+      final body = block.group(1)!;
+      for (final m in RegExp(r'<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>\s*(<[0-9A-Fa-f]*>|\[[^\]]*\])')
+          .allMatches(body)) {
+        final lo = int.parse(m.group(1)!, radix: 16);
+        final hi = int.parse(m.group(2)!, radix: 16);
+        codeLength ??= m.group(1)!.length ~/ 2;
+        final dst = m.group(3)!;
+        if (hi - lo > 65535) continue;
+        if (dst.startsWith('[')) {
+          final items = RegExp(r'<([0-9A-Fa-f]*)>').allMatches(dst).toList();
+          for (var k = 0; k <= hi - lo && k < items.length; k++) {
+            toUnicode[lo + k] = _hexUtf16(items[k].group(1)!);
+          }
+        } else {
+          final hex = dst.substring(1, dst.length - 1);
+          if (hex.isEmpty) continue;
+          final base = _hexUtf16(hex);
+          final units = base.codeUnits.toList();
+          for (var k = 0; k <= hi - lo; k++) {
+            final u = List.of(units);
+            u[u.length - 1] += k;
+            toUnicode[lo + k] = String.fromCharCodes(u);
+          }
+        }
+      }
+    }
+  }
+
+  static String _hexUtf16(String h) {
+    final units = <int>[];
+    for (var i = 0; i + 3 < h.length + 1 && i + 4 <= h.length; i += 4) {
+      units.add(int.parse(h.substring(i, i + 4), radix: 16));
+    }
+    if (units.isEmpty && h.length == 2) units.add(int.parse(h, radix: 16));
+    return String.fromCharCodes(units);
+  }
+
+  String decode(List<int> b) => codes(b).map(char).join();
+
+  String char(int code) {
+    final u = toUnicode[code];
+    if (u != null) return u;
+    if (_len == 1) {
+      return _diff[code] ?? (macRoman ? _macRoman(code) : decodeCodePage(code, 1252));
+    }
+    if (!unknownCMap && code >= 32) return String.fromCharCode(code);
+    return '';
+  }
+
+  static String _macRoman(int c) {
+    if (c < 128) return String.fromCharCode(c);
+    const t = 'ÄÅÇÉÑÖÜáàâäãåçéèêëíìîïñóòôöõúùûü†°¢£§•¶ß®©™´¨≠ÆØ∞±≤≥¥µ∂∑∏π∫ªºΩæø¿¡¬√ƒ≈∆«»… ÀÃÕŒœ–—“”‘’÷◊ÿŸ⁄€‹›ﬁﬂ‡·‚„‰ÂÊÁËÈÍÎÏÌÓÔ\uF8FFÒÚÛÙıˆ˜¯˘˙˚¸˝˛ˇ';
+    return c - 128 < t.length ? t[c - 128] : '?';
+  }
+}
+
+const _glyphs = {
+  'space': ' ', 'exclam': '!', 'quotedbl': '"', 'numbersign': '#', 'dollar': r'$',
+  'percent': '%', 'ampersand': '&', 'quotesingle': "'", 'quoteright': '’', 'quoteleft': '‘',
+  'parenleft': '(', 'parenright': ')', 'asterisk': '*', 'plus': '+', 'comma': ',',
+  'hyphen': '-', 'minus': '−', 'period': '.', 'slash': '/', 'colon': ':', 'semicolon': ';',
+  'less': '<', 'equal': '=', 'greater': '>', 'question': '?', 'at': '@', 'bracketleft': '[',
+  'backslash': r'\', 'bracketright': ']', 'asciicircum': '^', 'underscore': '_', 'grave': '`',
+  'braceleft': '{', 'bar': '|', 'braceright': '}', 'asciitilde': '~', 'bullet': '•',
+  'endash': '–', 'emdash': '—', 'quotedblleft': '“', 'quotedblright': '”', 'ellipsis': '…',
+  'fi': 'fi', 'fl': 'fl', 'ff': 'ff', 'ffi': 'ffi', 'ffl': 'ffl', 'copyright': '©',
+  'registered': '®', 'trademark': '™', 'degree': '°', 'euro': '€', 'section': '§',
+  'zero': '0', 'one': '1', 'two': '2', 'three': '3', 'four': '4', 'five': '5', 'six': '6',
+  'seven': '7', 'eight': '8', 'nine': '9', 'nbspace': '\u00A0', 'sterling': '£', 'yen': '¥',
+  'dagger': '†', 'daggerdbl': '‡', 'guillemotleft': '«', 'guillemotright': '»',
+  'quotesinglbase': '‚', 'quotedblbase': '„', 'periodcentered': '·', 'multiply': '×',
+  'divide': '÷', 'plusminus': '±', 'eacute': 'é', 'egrave': 'è', 'agrave': 'à', 'ccedilla': 'ç',
+  'udieresis': 'ü', 'odieresis': 'ö', 'adieresis': 'ä', 'germandbls': 'ß',
+};
+
+String? glyphToUnicode(String name) {
+  if (name.length == 1) return name;
+  final g = _glyphs[name];
+  if (g != null) return g;
+  final uni = RegExp(r'^uni([0-9A-Fa-f]{4,})').firstMatch(name);
+  if (uni != null) {
+    final h = uni.group(1)!;
+    return String.fromCharCodes([
+      for (var i = 0; i + 4 <= h.length; i += 4) int.parse(h.substring(i, i + 4), radix: 16)
+    ]);
+  }
+  final u = RegExp(r'^u([0-9A-Fa-f]{4,6})$').firstMatch(name);
+  if (u != null) return String.fromCharCode(int.parse(u.group(1)!, radix: 16));
+  final base = name.split('.').first;
+  if (base != name) return glyphToUnicode(base);
+  return null;
+}
+
+// ------------------------------------------------------------- page text
+
+class _Line {
+  _Line(this.y, this.size);
+  final double y;
+  double size;
+  final sb = StringBuffer();
+  String get text => sb.toString();
+}
+
+class _PageText {
+  _PageText(this.pdf, this.page);
+  final _Pdf pdf;
+  final Map<String, Object?> page;
+
+  final lines = <_Line>[];
+  final _fontCache = <Object, _Font>{};
+
+  List<_Line> extract() {
+    final contents = pdf.resolve(page['Contents']);
+    final parts = <int>[];
+    for (final c in contents is List ? contents : [contents]) {
+      final s = pdf.resolve(c);
+      if (s is _Stream) {
+        final d = pdf.decode(s);
+        if (d != null) {
+          parts.addAll(d);
+          parts.add(10);
+        }
+      }
+    }
+    _run(Uint8List.fromList(parts), pdf.dict(page['Resources']), _identity, 0);
+    return lines;
+  }
+
+  static const _identity = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+
+  static List<double> _mul(List<double> a, List<double> b) => [
+        a[0] * b[0] + a[1] * b[2],
+        a[0] * b[1] + a[1] * b[3],
+        a[2] * b[0] + a[3] * b[2],
+        a[2] * b[1] + a[3] * b[3],
+        a[4] * b[0] + a[5] * b[2] + b[4],
+        a[4] * b[1] + a[5] * b[3] + b[5],
+      ];
+
+  _Font _font(Map<String, Object?>? resources, String name) {
+    final fonts = pdf.dict(resources?['Font']);
+    final ref = fonts?[name];
+    final key = ref is _Ref ? ref.n : (ref ?? name);
+    return _fontCache.putIfAbsent(key, () => _Font(pdf, pdf.dict(ref)));
+  }
+
+  void _run(Uint8List data, Map<String, Object?>? res, List<double> ctm0, int depth) {
+    final lx = _Lexer(data);
+    final ops = <Object?>[];
+    var ctm = ctm0;
+    final stack = <List<double>>[];
+    var tm = _identity;
+    var tlm = _identity;
+    var font = _Font(pdf, null);
+    var fontSize = 12.0;
+    var leading = 0.0;
+    var charSpacing = 0.0;
+    var wordSpacing = 0.0;
+    var hScale = 1.0;
+
+    /// Shows a string: appends its text and advances the text matrix.
+    void show(List<int> bytes) {
+      final codes = font.codes(bytes);
+      if (codes.isEmpty) return;
+      final m = _mul(tm, ctm);
+      final x = m[4];
+      final y = m[5];
+      final scale = math.sqrt(m[2] * m[2] + m[3] * m[3]).clamp(0.01, 1000.0);
+      final size = (fontSize * scale).abs();
+      final sb = StringBuffer();
+      var advance = 0.0;
+      for (final c in codes) {
+        final ch = font.char(c);
+        sb.write(ch);
+        advance += (font.width(c) / 1000 * fontSize + charSpacing + (ch == ' ' ? wordSpacing : 0)) * hScale;
+      }
+      _emit(sb.toString(), x, y, size);
+      tm = _mul([1, 0, 0, 1, advance, 0], tm);
+      final end = _mul(tm, ctm);
+      _lastEndX = end[4];
+    }
+
+    void nextLine() {
+      tlm = _mul([1, 0, 0, 1, 0, -(leading == 0 ? fontSize * 1.2 : leading)], tlm);
+      tm = tlm;
+    }
+
+    while (!lx.atEnd) {
+      Object? t;
+      try {
+        t = lx.next();
+      } catch (_) {
+        break;
+      }
+      if (t is! _Op) {
+        ops.add(t);
+        continue;
+      }
+      switch (t.v) {
+        case 'BT':
+          tm = _identity;
+          tlm = _identity;
+        case 'q':
+          stack.add(ctm);
+        case 'Q':
+          if (stack.isNotEmpty) ctm = stack.removeLast();
+        case 'cm':
+          if (ops.length >= 6) {
+            final v = ops.sublist(ops.length - 6).map(_num).toList();
+            ctm = _mul(v, ctm);
+          }
+        case 'Tf':
+          if (ops.length >= 2) {
+            final n = ops[ops.length - 2];
+            if (n is _Name) font = _font(res, n.v);
+            fontSize = _num(ops.last);
+          }
+        case 'TL':
+          if (ops.isNotEmpty) leading = _num(ops.last);
+        case 'Tc':
+          if (ops.isNotEmpty) charSpacing = _num(ops.last);
+        case 'Tw':
+          if (ops.isNotEmpty) wordSpacing = _num(ops.last);
+        case 'Tz':
+          if (ops.isNotEmpty) hScale = _num(ops.last) / 100;
+        case 'Td' || 'TD':
+          if (ops.length >= 2) {
+            final tx = _num(ops[ops.length - 2]);
+            final ty = _num(ops.last);
+            if (t.v == 'TD') leading = -ty;
+            tlm = _mul([1, 0, 0, 1, tx, ty], tlm);
+            tm = tlm;
+          }
+        case 'Tm':
+          if (ops.length >= 6) {
+            tlm = ops.sublist(ops.length - 6).map(_num).toList();
+            tm = tlm;
+          }
+        case 'T*':
+          nextLine();
+        case 'Tj':
+          if (ops.isNotEmpty && ops.last is _Str) show((ops.last as _Str).bytes);
+        case "'":
+          nextLine();
+          if (ops.isNotEmpty && ops.last is _Str) show((ops.last as _Str).bytes);
+        case '"':
+          if (ops.length >= 3) {
+            wordSpacing = _num(ops[ops.length - 3]);
+            charSpacing = _num(ops[ops.length - 2]);
+          }
+          nextLine();
+          if (ops.isNotEmpty && ops.last is _Str) show((ops.last as _Str).bytes);
+        case 'TJ':
+          if (ops.isNotEmpty && ops.last is List) {
+            for (final x in ops.last as List) {
+              if (x is _Str) {
+                show(x.bytes);
+              } else if (x is num) {
+                tm = _mul([1, 0, 0, 1, -x / 1000 * fontSize * hScale, 0], tm);
+              }
+            }
+          }
+        case 'Do':
+          if (depth < 5 && ops.isNotEmpty && ops.last is _Name) {
+            final xo = pdf.dict(res?['XObject']);
+            final s = pdf.resolve(xo?[(ops.last as _Name).v]);
+            if (s is _Stream && _nameOf(s.dict['Subtype']) == 'Form') {
+              final d = pdf.decode(s);
+              if (d != null) {
+                final mat = pdf.resolve(s.dict['Matrix']);
+                final fm = mat is List && mat.length == 6 ? mat.map(_num).toList() : _identity;
+                _run(d, pdf.dict(s.dict['Resources']) ?? res, _mul(fm, ctm), depth + 1);
+              }
+            }
+          }
+        case 'BI':
+          // Skip inline image data up to "EI".
+          final idx = _indexOf(data, const [69, 73], lx.pos);
+          lx.pos = idx < 0 ? data.length : idx + 2;
+      }
+      ops.clear();
+    }
+  }
+
+  double? _lastEndX;
+
+  void _emit(String text, double x, double y, double size) {
+    if (text.isEmpty) return;
+    final last = lines.isEmpty ? null : lines.last;
+    if (last == null || (last.y - y).abs() > size * 0.5) {
+      lines.add(_Line(y, size)..sb.write(text));
+      return;
+    }
+    final t = last.text;
+    final gap = _lastEndX == null ? 0.0 : x - _lastEndX!;
+    final needsSpace = t.isNotEmpty &&
+        !t.endsWith(' ') &&
+        !text.startsWith(' ') &&
+        (gap > size * 0.18 || gap < -size * 2);
+    if (needsSpace) last.sb.write(gap > size * 2.5 ? '\t' : ' ');
+    last.sb.write(text);
+    if (size > last.size) last.size = size;
+  }
+
+  static int _indexOf(List<int> d, List<int> pat, int from) {
+    for (var i = from; i + pat.length <= d.length; i++) {
+      if (_isWs(d[i - 1 < 0 ? 0 : i - 1]) && d[i] == pat[0] && d[i + 1] == pat[1] &&
+          (i + 2 >= d.length || _isWs(d[i + 2]))) {
+        return i;
+      }
+    }
+    return -1;
+  }
+}
