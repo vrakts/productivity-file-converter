@@ -71,6 +71,8 @@ class S {
             'Το CSV κρατά μόνο τιμές (χωρίς μορφοποίηση). Πολλά φύλλα αποθηκεύονται ως ZIP.'),
         'ocr' => _t('Text recognised with OCR (Greek and English): check names and numbers.',
             'Το κείμενο αναγνωρίστηκε με OCR (ελληνικά και αγγλικά): ελέγξτε ονόματα και αριθμούς.'),
+        'ocrSkipped' => _t('Some pages are scanned images and were skipped: install Tesseract to read them.',
+            'Ορισμένες σελίδες είναι σκαναρισμένες εικόνες και παραλείφθηκαν: εγκαταστήστε το Tesseract για να διαβαστούν.'),
         'imageOutput' => _t('One PNG per page; several pages are saved as a ZIP.',
             'Ένα PNG ανά σελίδα· πολλές σελίδες αποθηκεύονται ως ZIP.'),
         'builtinFidelity' => _t('Built-in engine: text, headings, lists, tables and basic styles are kept; images are not.',

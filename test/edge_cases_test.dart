@@ -77,6 +77,33 @@ void main() {
       ]);
     });
 
+    test('a table over several pages becomes one sheet', () {
+      final model = readDocument(File('test/fixtures/multipage_sheet.pdf').readAsBytesSync(), DocFormat.pdf, 'long');
+      final sheets = toSheets(model);
+      expect(sheets.length, 1);
+      final rows = sheets.single.rows;
+      final header = sheets.single.headerRow!;
+      expect(rows[header].map((c) => c.text), ['Κωδικός', 'Περιγραφή', 'Ποσότητα', 'Τιμή', 'Σημείωση']);
+      final codes = rows.skip(header + 1).map((r) => r.first.text).toList();
+      expect(codes, [for (var i = 1; i <= 120; i++) 'A${i.toString().padLeft(4, '0')}']);
+      // Notes stay in their column on every page.
+      expect(rows.firstWhere((r) => r.first.text == 'A0055')[4].text, 'Ναι');
+      expect(rows.where((r) => r.isNotEmpty && r.first.text == 'Κωδικός').length, 1);
+    });
+
+    test('a header repeated on each page is kept once', () async {
+      final csv = StringBuffer('Code,Name,Qty\n');
+      for (var i = 1; i <= 150; i++) {
+        csv.writeln('C$i,Item $i,${i * 3}');
+      }
+      final pdf = await convertBytes(bytes(csv.toString()), 'items.csv', DocFormat.csv, DocFormat.pdf, options);
+      final model = readDocument(pdf.bytes, DocFormat.pdf, 'items');
+      final table = model.allBlocks.whereType<TableBlock>().single;
+      expect(table.rows.where((r) => r.first.text == 'Code').length, 1);
+      expect(table.rows.length, 151);
+      expect(table.rows.last.map((c) => c.text), ['C150', 'Item 150', '450']);
+    });
+
     test('lists and justified prose are not mistaken for tables', () async {
       final text = List.filled(40, 'Μια αρκετά μεγάλη πρόταση για να γεμίσει τη γραμμή με κείμενο.').join(' ');
       final md = bytes('# Doc\n\n$text\n\n- one item\n- two items here\n- three\n\n1. first\n2. second\n3. third\n');

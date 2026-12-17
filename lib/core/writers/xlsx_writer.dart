@@ -23,7 +23,7 @@ class XlsxWriter {
     for (var i = 0; i < sheets.length; i++) {
       final n = i + 1;
       final s = sheets[i];
-      zip.addString('xl/worksheets/sheet$n.xml', _sheet(s, sst, header: _hasHeader(s)));
+      zip.addString('xl/worksheets/sheet$n.xml', _sheet(s, sst, header: s.headerRow));
       sheetEntries.write('<sheet name="${xmlEsc(s.name)}" sheetId="$n" r:id="rId$n"/>');
       wbRels.write(
           '<Relationship Id="rId$n" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet$n.xml"/>');
@@ -57,10 +57,7 @@ class XlsxWriter {
     return zip.build();
   }
 
-  bool _hasHeader(SheetData s) =>
-      s.rows.length > 1 && s.rows.first.isNotEmpty && s.rows.first.every((c) => c.bold || c.isEmpty);
-
-  String _sheet(SheetData s, int Function(String) sst, {required bool header}) {
+  String _sheet(SheetData s, int Function(String) sst, {required int? header}) {
     final cols = s.rows.fold<int>(0, (m, r) => r.length > m ? r.length : m).clamp(0, 16384);
     // Column widths from content length.
     final widths = List<double>.filled(cols, 8);
@@ -73,8 +70,8 @@ class XlsxWriter {
     }
     final sb = StringBuffer(
         '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">');
-    if (header) {
-      sb.write('<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>');
+    if (header != null) {
+      sb.write('<sheetViews><sheetView workbookViewId="0"><pane ySplit="${header + 1}" topLeftCell="A${header + 2}" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>');
     }
     if (cols > 0) {
       sb.write('<cols>');
@@ -93,7 +90,7 @@ class XlsxWriter {
         final cell = row[c];
         if (cell.isEmpty) continue;
         final ref = '${columnName(c)}${r + 1}';
-        final style = (header && r == 0)
+        final style = (header == r)
             ? 2
             : cell.bold
                 ? 1
@@ -110,8 +107,8 @@ class XlsxWriter {
       sb.write('</row>');
     }
     sb.write('</sheetData>');
-    if (header && cols > 0 && s.rows.length > 1) {
-      sb.write('<autoFilter ref="A1:${columnName(cols - 1)}${s.rows.length.clamp(1, 1048576)}"/>');
+    if (header != null && cols > 0 && s.rows.length > header + 1) {
+      sb.write('<autoFilter ref="A${header + 1}:${columnName(cols - 1)}${_tableEnd(s, header).clamp(1, 1048576)}"/>');
     }
     sb.write('</worksheet>');
     return sb.toString();
@@ -119,6 +116,16 @@ class XlsxWriter {
 }
 
 const _maxCellChars = 32767;
+
+/// Last row (1-based) of the table that starts at [header]: up to the
+/// first empty row.
+int _tableEnd(SheetData s, int header) {
+  var r = header + 1;
+  while (r < s.rows.length && s.rows[r].any((c) => !c.isEmpty)) {
+    r++;
+  }
+  return r;
+}
 
 const _styles = '''<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="3"><font><sz val="11"/><name val="Calibri"/><family val="2"/></font><font><b/><sz val="11"/><name val="Calibri"/><family val="2"/></font><font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/><family val="2"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF2F5496"/><bgColor indexed="64"/></patternFill></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="4"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/><xf numFmtId="0" fontId="2" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment wrapText="1" vertical="top"/></xf></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>''';

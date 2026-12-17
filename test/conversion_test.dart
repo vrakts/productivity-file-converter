@@ -129,9 +129,25 @@ void main() {
         ]),
       ])
     ]);
+    // One table and a little text: one sheet, the text above the table.
     final sheets = toSheets(model);
-    expect(sheets.map((s) => s.name), ['Table 1', 'Text']);
-    expect(sheets.last.rows.single.single.text, 'Note above the table');
+    expect(sheets.map((s) => s.name), ['Doc']);
+    expect(sheets.single.rows.first.single.text, 'Note above the table');
+    expect(sheets.single.rows.last.map((c) => c.text), ['a', 'b']);
+
+    // Several tables: one sheet each, and the text in its own sheet.
+    final two = DocModel(title: 'Doc', sections: [
+      DocSection(SectionKind.page, [
+        ParagraphBlock.text('Intro'),
+        TableBlock([
+          [const Cell('a')]
+        ]),
+        TableBlock([
+          [const Cell('b')]
+        ]),
+      ])
+    ]);
+    expect(toSheets(two).map((s) => s.name), ['Table 1', 'Table 2', 'Text']);
   });
 
   test('a document becomes slides split at headings', () {

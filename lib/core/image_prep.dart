@@ -22,7 +22,8 @@ List<Uint8List> prepareForOcr(Uint8List bytes) {
 }
 
 Uint8List _prepare(img.Image image) {
-  var im = image;
+  // Phone photos are stored sideways with an EXIF orientation tag.
+  var im = image.exif.imageIfd.hasOrientation ? img.bakeOrientation(image) : image;
   // Flatten transparency onto white.
   if (im.hasAlpha) {
     final bg = img.Image(width: im.width, height: im.height)..clear(img.ColorRgb8(255, 255, 255));

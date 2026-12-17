@@ -50,7 +50,14 @@ String? _tessdataDir;
 /// missing or changed) and returns that folder.
 Future<String> bundledTessdataDir(Future<Uint8List> Function(String name) load) async {
   if (_tessdataDir != null) return _tessdataDir!;
-  final dir = Directory(p.join(Directory.systemTemp.path, 'fileconv_ocr', 'tessdata'));
+  // Tesseract for Windows cannot open paths with non-ASCII characters
+  // (e.g. a Greek user name in the temp folder): prefer ProgramData.
+  var root = Directory.systemTemp.path;
+  if (Platform.isWindows && !_isAscii(root)) {
+    final programData = Platform.environment['ProgramData'] ?? r'C:\ProgramData';
+    if (_isAscii(programData)) root = p.join(programData, 'FileConverter');
+  }
+  final dir = Directory(p.join(root, 'fileconv_ocr', 'tessdata'));
   await dir.create(recursive: true);
   for (final name in const ['ell.traineddata', 'eng.traineddata']) {
     final bytes = await load(name);
@@ -62,19 +69,25 @@ Future<String> bundledTessdataDir(Future<Uint8List> Function(String name) load) 
   return _tessdataDir = dir.path;
 }
 
+bool _isAscii(String s) => s.codeUnits.every((c) => c < 128);
+
+/// Runs `tesseract stdin stdout`: the image goes through a pipe, so no
+/// file path (which may hold characters Tesseract cannot open) is involved.
 Future<String> runTesseract(String exe, Uint8List png, String tessdata, String languages) async {
-  final input = await writeTemp(png);
-  try {
-    final r = await Process.run(
-      exe,
-      [input, 'stdout', '--tessdata-dir', tessdata, '-l', languages, '--oem', '1', '--psm', '4', '-c', 'preserve_interword_spaces=1'],
-      stdoutEncoding: utf8, // Tesseract always writes UTF-8.
-    ).timeout(const Duration(minutes: 3));
-    if (r.exitCode != 0) {
-      throw Exception('Tesseract failed: ${'${r.stderr}'.trim().split('\n').last}');
-    }
-    return r.stdout as String;
-  } finally {
-    await deleteTemp(input);
+  final process = await Process.start(
+    exe,
+    ['stdin', 'stdout', '--tessdata-dir', tessdata, '-l', languages, '--oem', '1', '--psm', '4', '-c', 'preserve_interword_spaces=1'],
+  );
+  final out = process.stdout.transform(utf8.decoder).join(); // Tesseract writes UTF-8.
+  final err = process.stderr.transform(utf8.decoder).join();
+  process.stdin.add(png);
+  await process.stdin.close();
+  final code = await process.exitCode.timeout(const Duration(minutes: 3), onTimeout: () {
+    process.kill();
+    return -1;
+  });
+  if (code != 0) {
+    throw Exception('Tesseract failed: ${(await err).trim().split('\n').last}');
   }
+  return out;
 }

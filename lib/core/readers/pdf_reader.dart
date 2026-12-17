@@ -14,19 +14,125 @@ import 'codepages.dart';
 /// encodings and form XObjects. Paragraphs and headings are rebuilt from the
 /// position and size of the text. Scanned PDFs (images only) contain no text
 /// and need OCR, which is out of scope.
+/// The text of a PDF, page by page. Pages without text (scans) are empty;
+/// the app can fill them in with OCR before [assemblePdfPages].
+class PdfPages {
+  PdfPages(this.title, this.pages);
+  final String? title;
+  final List<List<DocBlock>> pages;
+
+  List<int> get emptyPages => [
+        for (final (i, p) in pages.indexed)
+          if (p.isEmpty) i
+      ];
+}
+
+/// Joins pages into one model. A table that runs on from one page to the
+/// next becomes one table (with a repeated header row dropped), so a long
+/// spreadsheet printed to PDF converts back into a single sheet.
+DocModel assemblePdfPages(String title, List<List<DocBlock>> pages) {
+  final blocks = <DocBlock>[];
+  for (final (i, page) in pages.indexed) {
+    if (i > 0) {
+      final prev = blocks.lastIndexWhere((b) => b is! PageBreakBlock);
+      final first = page.isEmpty ? null : page.first;
+      if (prev >= 0 && blocks[prev] is TableBlock && first is TableBlock && prev == blocks.length - 1) {
+        final merged = _joinTables(blocks[prev] as TableBlock, first);
+        if (merged != null) {
+          blocks[prev] = merged;
+          blocks.addAll(page.skip(1));
+          continue;
+        }
+      }
+      blocks.add(const PageBreakBlock());
+    }
+    blocks.addAll(page);
+  }
+  return DocModel(title: title, sections: [DocSection(SectionKind.page, blocks)]);
+}
+
+/// Column positions of tables found by position, to align continuations.
+final _tableBands = Expando<List<List<double>>>();
+
+TableBlock? _joinTables(TableBlock a, TableBlock b) {
+  final ba = _tableBands[a];
+  final bb = _tableBands[b];
+  List<List<Cell>> rowsA = a.paddedRows;
+  List<List<Cell>> rowsB = b.paddedRows;
+  List<List<double>>? bands;
+  if (ba != null && bb != null) {
+    // Union of both tables' columns; each column must land in its own.
+    final all = [...ba, ...bb].map((e) => [e[0], e[1]]).toList()..sort((p, q) => p[0].compareTo(q[0]));
+    final union = <List<double>>[];
+    for (final s in all) {
+      if (union.isNotEmpty && s[0] <= union.last[1]) {
+        if (s[1] > union.last[1]) union.last[1] = s[1];
+      } else {
+        union.add(s);
+      }
+    }
+    List<int>? mapCols(List<List<double>> cols) {
+      final m = [
+        for (final c in cols)
+          union.indexWhere((u) => math.min(c[1], u[1]) - math.max(c[0], u[0]) >= 0)
+      ];
+      return m.toSet().length == m.length && !m.contains(-1) ? m : null;
+    }
+
+    final ma = mapCols(ba);
+    final mb = mapCols(bb);
+    if (ma == null || mb == null) return null;
+    List<List<Cell>> widen(List<List<Cell>> rows, List<int> map) => [
+          for (final r in rows)
+            () {
+              final out = List<Cell>.filled(union.length, const Cell(''));
+              for (var c = 0; c < r.length && c < map.length; c++) {
+                out[map[c]] = r[c];
+              }
+              return out;
+            }()
+        ];
+    rowsA = widen(rowsA, ma);
+    rowsB = widen(rowsB, mb);
+    bands = union;
+  } else if (a.columnCount != b.columnCount) {
+    return null;
+  }
+  // The header repeated at the top of the next page.
+  if (rowsB.isNotEmpty && rowsA.isNotEmpty &&
+      rowsB.first.map((c) => c.text).join('\u0000') == rowsA.first.map((c) => c.text).join('\u0000')) {
+    rowsB = rowsB.sublist(1);
+  }
+  final joined = TableBlock([...rowsA, ...rowsB], headerRow: a.headerRow);
+  if (bands != null) _tableBands[joined] = bands;
+  return joined;
+}
+
+/// Extracts text from PDF files (pure Dart, best effort).
+///
+/// Handles compressed streams, object streams, ToUnicode maps, simple font
+/// encodings and form XObjects. Paragraphs, headings, lists and tables are
+/// rebuilt from the position and size of the text. Scanned pages (images
+/// only) have no text: see [PdfPages.emptyPages].
 class PdfReader {
   DocModel read(Uint8List bytes, String title) {
+    final pages = readPages(bytes);
+    if (pages.pages.every((p) => p.isEmpty)) throw ScannedPdfException();
+    return assemblePdfPages(pages.title ?? title, pages.pages);
+  }
+
+  PdfPages readPages(Uint8List bytes) {
     final pdf = _Pdf(bytes);
     if (pdf.encrypted) {
       throw ConversionException('Encrypted PDF files are not supported.');
     }
     final pages = pdf.pages();
     if (pages.isEmpty) throw ConversionException('No pages found in the PDF.');
-    final blocks = <DocBlock>[];
     final allLines = <List<_Line>>[];
     for (final page in pages) {
       allLines.add(_PageText(pdf, page).extract());
     }
+    _dropRunningHeaders(allLines);
     // Body font size = most common size, weighted by text length.
     final sizes = <int, int>{};
     for (final l in allLines.expand((x) => x)) {
@@ -36,15 +142,45 @@ class PdfReader {
     final body = sizes.isEmpty
         ? 12.0
         : sizes.entries.reduce((a, b) => a.value >= b.value ? a : b).key.toDouble();
+    return PdfPages(pdf.title, [for (final lines in allLines) _paragraphs(lines, body)]);
+  }
 
-    for (final (pi, lines) in allLines.indexed) {
-      if (pi > 0) blocks.add(const PageBreakBlock());
-      blocks.addAll(_paragraphs(lines, body));
+  /// Removes headers and footers repeated on most pages (a sheet name, a
+  /// company line): the two top-most and bottom-most lines of each page
+  /// whose exact text recurs. Page numbers are dropped separately.
+  static void _dropRunningHeaders(List<List<_Line>> pages) {
+    if (pages.where((p) => p.isNotEmpty).length < 2) return;
+    String key(_Line l) => l.text.trim();
+    List<_Line> edges(List<_Line> p) {
+      final byY = [...p]..sort((a, b) => b.y.compareTo(a.y));
+      return {...byY.take(2), ...byY.reversed.take(2)}.toList();
     }
-    if (blocks.every((b) => b is PageBreakBlock)) {
-      throw ScannedPdfException();
+
+    // Same short text at the same height on several pages.
+    final counts = <String, int>{};
+    final heights = <String, double>{};
+    for (final p in pages) {
+      for (final l in edges(p)) {
+        final k = key(l);
+        if (k.isEmpty || k.length > 80) continue;
+        final y = heights[k];
+        if (y != null && (y - l.y).abs() > l.size * 0.5) continue;
+        heights[k] = l.y;
+        counts[k] = (counts[k] ?? 0) + 1;
+      }
     }
-    return DocModel(title: pdf.title ?? title, sections: [DocSection(SectionKind.page, blocks)]);
+    final pagesWithText = pages.where((p) => p.isNotEmpty).length;
+    final repeated = {
+      for (final e in counts.entries)
+        if (e.value >= 2 && e.value >= pagesWithText * 0.5) e.key
+    };
+    if (repeated.isEmpty) return;
+    for (final p in pages) {
+      final drop = edges(p)
+          .where((l) => repeated.contains(key(l)) && (heights[key(l)]! - l.y).abs() <= l.size * 0.5)
+          .toSet();
+      p.removeWhere(drop.contains);
+    }
   }
 
   static final _pageNumber = RegExp(
@@ -96,6 +232,20 @@ class PdfReader {
       }
     }
     return out;
+  }
+
+  /// Whether cell extents share a left edge, right edge or centre, allowing
+  /// a few exceptions (a header, a wider total).
+  static bool _aligned(List<(double, double)> cells, double size) {
+    if (cells.length < 3) return true;
+    final allowed = math.max(1, cells.length ~/ 10);
+    bool by(double Function((double, double)) f) {
+      final v = cells.map(f).toList()..sort();
+      final mid = v[v.length ~/ 2];
+      return v.where((x) => (x - mid).abs() > size * 0.35).length <= allowed;
+    }
+
+    return by((e) => e.$1) || by((e) => e.$2) || by((e) => (e.$1 + e.$2) / 2);
   }
 
   TableBlock? _tableIn(List<_Line> rows) {
@@ -152,8 +302,18 @@ class PdfReader {
         final both = grid.where((r) => r[c].isNotEmpty && r[c + 1].isNotEmpty).toList();
         final countA = grid.where((r) => r[c].isNotEmpty).length;
         final countB = grid.where((r) => r[c + 1].isNotEmpty).length;
+        // Words a space apart are one cell when the pair nearly always
+        // occurs together ("Item 12") or the joined column still lines up
+        // ("Orange juice" under "Tea"). A sparse neighbour that would break
+        // the alignment (a note next to right-aligned prices) is a column.
         final wordSpaced = both.isNotEmpty &&
-            both.every((r) => r[c + 1].first.x0 - r[c].last.x1 <= size * 0.4);
+            both.every((r) => r[c + 1].first.x0 - r[c].last.x1 <= size * 0.4) &&
+            (both.length >= 0.6 * math.max(countA, countB) ||
+                _aligned([
+                  for (final r in grid)
+                    if (r[c].isNotEmpty || r[c + 1].isNotEmpty)
+                      ((r[c].isNotEmpty ? r[c] : r[c + 1]).first.x0, (r[c + 1].isNotEmpty ? r[c + 1] : r[c]).last.x1)
+                ], size));
         final headerOnly = both.isEmpty && (countA <= 1 || countB <= 1);
         if (wordSpaced || headerOnly) {
           bands = [
@@ -179,15 +339,7 @@ class PdfReader {
           if (r[c].isNotEmpty) (r[c].first.x0, r[c].last.x1)
       ];
       if (cells.length < 3) continue;
-      bool aligned(double Function((double, double)) f) {
-        final v = cells.map(f).toList()..sort();
-        final mid = v[v.length ~/ 2];
-        return v.where((x) => (x - mid).abs() > size * 0.35).length <= 1;
-      }
-
-      if (!aligned((e) => e.$1) && !aligned((e) => e.$2) && !aligned((e) => (e.$1 + e.$2) / 2)) {
-        return null;
-      }
+      if (!_aligned(cells, size)) return null;
     }
 
     final text = [
@@ -202,7 +354,9 @@ class PdfReader {
     final header = typed.length > 1 &&
         typed.first.every((c) => c.number == null) &&
         typed.skip(1).any((r) => r.any((c) => c.number != null));
-    return TableBlock(typed, headerRow: header);
+    final table = TableBlock(typed, headerRow: header);
+    _tableBands[table] = bands;
+    return table;
   }
 
   List<DocBlock> _paragraphs(List<_Line> lines, double body) {

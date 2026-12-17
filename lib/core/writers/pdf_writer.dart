@@ -55,8 +55,7 @@ class PdfWriter {
     } else if (isSheetModel(model)) {
       for (final s in toSheets(model)) {
         final cols = s.rows.fold<int>(0, (m, r) => r.length > m ? r.length : m);
-        final t = TableBlock(s.rows,
-            headerRow: s.rows.length > 1 && s.rows.first.every((c) => c.bold || c.isEmpty));
+        final t = TableBlock(s.rows, headerRow: s.headerRow == 0);
         final page = cols > 5 ? format.landscape : format;
         doc.addPage(pw.MultiPage(
           pageFormat: page,
