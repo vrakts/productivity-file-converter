@@ -1,0 +1,176 @@
+/// Pure Dart conversion pipeline: file bytes -> [DocModel] -> file bytes.
+///
+/// Has no Flutter dependency so it can run in an isolate, in tests or in a
+/// command line tool.
+library;
+
+import 'dart:typed_data';
+
+import 'doc_model.dart';
+import 'formats.dart';
+import 'readers/docx_reader.dart';
+import 'readers/odf_reader.dart';
+import 'readers/pdf_reader.dart';
+import 'readers/pptx_reader.dart';
+import 'readers/text_readers.dart';
+import 'readers/xlsx_reader.dart';
+import 'transforms.dart';
+import 'util.dart';
+import 'writers/docx_writer.dart';
+import 'writers/odf_writer.dart';
+import 'writers/pdf_writer.dart';
+import 'writers/pptx_writer.dart';
+import 'writers/text_writers.dart';
+import 'writers/xlsx_writer.dart';
+
+export 'writers/pdf_writer.dart' show PdfFontData, PdfPageSize;
+
+class ConvertOptions {
+  const ConvertOptions({
+    this.pdfPageSize = PdfPageSize.a4,
+    this.csvDelimiter = ',',
+    this.csvBom = true,
+    this.csvAllSheetsAsZip = true,
+    this.pdfFonts,
+  });
+
+  final PdfPageSize pdfPageSize;
+  final String csvDelimiter;
+  final bool csvBom;
+  final bool csvAllSheetsAsZip;
+  final PdfFontData? pdfFonts;
+}
+
+/// Detects the real format from the file signature, falling back to the
+/// extension. Helps with misnamed files.
+DocFormat? sniffFormat(Uint8List bytes, String fileName) {
+  final byExt = DocFormat.fromFileName(fileName);
+  if (bytes.length >= 4 && bytes[0] == 0x25 && bytes[1] == 0x50 && bytes[2] == 0x44 && bytes[3] == 0x46) {
+    return DocFormat.pdf;
+  }
+  if (bytes.length >= 5 && String.fromCharCodes(bytes.sublist(0, 5)) == '{\\rtf') {
+    return DocFormat.rtf;
+  }
+  if (bytes.length >= 4 && bytes[0] == 0x50 && bytes[1] == 0x4B) {
+    // Zip package: look at the parts.
+    try {
+      final pkg = ZipPackage(bytes);
+      final mime = pkg.text('mimetype')?.trim();
+      if (mime != null) {
+        if (mime.endsWith('opendocument.text')) return DocFormat.odt;
+        if (mime.endsWith('opendocument.spreadsheet')) return DocFormat.ods;
+        if (mime.endsWith('opendocument.presentation')) return DocFormat.odp;
+      }
+      if (pkg.has('word/document.xml')) return DocFormat.docx;
+      if (pkg.has('xl/workbook.xml')) return DocFormat.xlsx;
+      if (pkg.has('ppt/presentation.xml')) return DocFormat.pptx;
+    } catch (_) {}
+  }
+  if (bytes.length >= 8 &&
+      bytes[0] == 0xD0 && bytes[1] == 0xCF && bytes[2] == 0x11 && bytes[3] == 0xE0) {
+    // Legacy binary .doc/.xls/.ppt: only LibreOffice can read these.
+    return null;
+  }
+  return byExt;
+}
+
+/// Legacy binary Office formats (.doc, .xls, .ppt) that only the
+/// LibreOffice engine can open. Maps the extension to the modern format.
+const legacyFormats = {'doc': DocFormat.docx, 'xls': DocFormat.xlsx, 'ppt': DocFormat.pptx};
+
+DocModel readDocument(Uint8List bytes, DocFormat format, String title, {String? csvDelimiter}) {
+  if (bytes.isEmpty) throw ConversionException('The file is empty.');
+  return switch (format) {
+    DocFormat.docx => DocxReader().read(bytes, title),
+    DocFormat.xlsx => XlsxReader().read(bytes, title),
+    DocFormat.pptx => PptxReader().read(bytes, title),
+    DocFormat.odt || DocFormat.ods || DocFormat.odp => OdfReader().read(bytes, title),
+    DocFormat.pdf => PdfReader().read(bytes, title),
+    DocFormat.rtf => RtfReader().read(bytes, title),
+    DocFormat.csv => CsvReader().read(bytes, title, delimiter: csvDelimiter),
+    DocFormat.html => HtmlReader().read(bytes, title),
+    DocFormat.md => MarkdownReader().read(bytes, title),
+    DocFormat.txt => TxtReader().read(bytes, title),
+  };
+}
+
+class WriteResult {
+  WriteResult(this.bytes, this.extension, this.mime);
+  final Uint8List bytes;
+  final String extension;
+  final String mime;
+}
+
+Future<WriteResult> writeDocument(DocModel model, DocFormat format, ConvertOptions o) async {
+  if (format == DocFormat.csv && o.csvAllSheetsAsZip) {
+    final w = CsvWriter(delimiter: o.csvDelimiter, bom: o.csvBom);
+    final sheets = w.writeAll(model);
+    if (sheets.length > 1) {
+      final zip = ZipBuilder();
+      final used = <String>{};
+      for (final (name, bytes) in sheets) {
+        var n = name.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
+        var k = 2;
+        final base = n;
+        while (!used.add(n.toLowerCase())) {
+          n = '$base ($k)';
+          k++;
+        }
+        zip.addBytes('$n.csv', bytes);
+      }
+      return WriteResult(zip.build(), 'zip', 'application/zip');
+    }
+  }
+  final bytes = switch (format) {
+    DocFormat.docx => DocxWriter().write(model),
+    DocFormat.xlsx => XlsxWriter().write(model),
+    DocFormat.pptx => PptxWriter().write(model),
+    DocFormat.odt => OdfWriter(OdfKind.text).write(model),
+    DocFormat.ods => OdfWriter(OdfKind.spreadsheet).write(model),
+    DocFormat.odp => OdfWriter(OdfKind.presentation).write(model),
+    DocFormat.pdf => await PdfWriter(fonts: o.pdfFonts, pageSize: o.pdfPageSize).write(model),
+    DocFormat.rtf => RtfWriter().write(model),
+    DocFormat.csv => CsvWriter(delimiter: o.csvDelimiter, bom: o.csvBom).write(model),
+    DocFormat.html => HtmlWriter().write(model),
+    DocFormat.md => MarkdownWriter().write(model),
+    DocFormat.txt => TxtWriter().write(model),
+  };
+  return WriteResult(bytes, format.extension, format.mime);
+}
+
+/// Full built-in conversion of one file.
+Future<WriteResult> convertBytes(
+    Uint8List bytes, String fileName, DocFormat from, DocFormat to, ConvertOptions o) async {
+  final model = readDocument(bytes, from, baseName(fileName));
+  return writeDocument(model, to, o);
+}
+
+/// Reads several files and writes them as one document.
+Future<WriteResult> mergeBytes(
+    List<(Uint8List, String, DocFormat)> files, String title, DocFormat to, ConvertOptions o) async {
+  final models = [
+    for (final (bytes, name, from) in files) readDocument(bytes, from, baseName(name)),
+  ];
+  return writeDocument(mergeModels(title, models), to, o);
+}
+
+/// Notes about what the built-in engine cannot keep for a conversion.
+List<String> conversionCaveats(DocFormat from, DocFormat to) {
+  final notes = <String>[];
+  if (from == DocFormat.pdf) notes.add('pdfSource');
+  if (from.category != to.category &&
+      to.category != FormatCategory.pdf &&
+      to.category != FormatCategory.text &&
+      from.category != FormatCategory.text) {
+    notes.add('shapeChange');
+  }
+  if (from == DocFormat.csv || to == DocFormat.csv) notes.add('csvValuesOnly');
+  return notes;
+}
+
+bool isLegacyExtension(String fileName) {
+  final dot = fileName.lastIndexOf('.');
+  return dot >= 0 && legacyFormats.containsKey(fileName.substring(dot + 1).toLowerCase());
+}
+
+DocModel emptyModel(String title) => DocModel(title: title, sections: []);
