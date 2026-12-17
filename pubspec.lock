@@ -756,10 +756,9 @@ packages:
   tesseract_ocr:
     dependency: "direct main"
     description:
-      name: tesseract_ocr
-      sha256: f466239da6d742075fa67a917a8e66a3d41098fb4a98fa3b4036bd53a5f5146b
-      url: "https://pub.dev"
-    source: hosted
+      path: "third_party/tesseract_ocr"
+      relative: true
+    source: path
     version: "0.6.0"
   test_api:
     dependency: transitive

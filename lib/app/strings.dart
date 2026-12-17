@@ -116,9 +116,9 @@ class S {
   String get ocrTitle => _t('Text recognition (OCR)', 'Αναγνώριση κειμένου (OCR)');
   String get ocrReady => _t('Ready: Greek and English models are built in.', 'Έτοιμο: τα μοντέλα ελληνικών και αγγλικών είναι ενσωματωμένα.');
   String tesseractFound(String path) => _t('Tesseract found: $path', 'Βρέθηκε Tesseract: $path');
-  String get tesseractNotFound => _t(
-      'Tesseract not found. Install it from github.com/UB-Mannheim/tesseract/wiki to read images.',
-      'Δεν βρέθηκε Tesseract. Εγκαταστήστε το από το github.com/UB-Mannheim/tesseract/wiki για να διαβάζονται εικόνες.');
+  String tesseractNotFound(String install) => _t(
+      'Tesseract not found. To read images and scans, install it: $install',
+      'Δεν βρέθηκε Tesseract. Για να διαβάζονται εικόνες και σκαναρισμένα έγγραφα, εγκαταστήστε το: $install');
   String get recognizing => _t('Recognising text…', 'Αναγνώριση κειμένου…');
   String get legacyNote => _t(
       'Legacy .doc, .xls and .ppt files can be opened when LibreOffice is installed (desktop).',

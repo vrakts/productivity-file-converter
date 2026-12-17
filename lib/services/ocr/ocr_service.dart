@@ -9,12 +9,12 @@ import 'ocr_platform_stub.dart' if (dart.library.io) 'ocr_platform_io.dart' as p
 
 /// Text recognition with Tesseract, on every platform:
 ///
-/// * Android, iOS, Linux, macOS and web: the `tesseract_ocr` plugin
-///   (Tesseract4Android, SwiftyTesseract, libtesseract, the tesseract
-///   command and Tesseract.js) with the Greek and English models bundled
-///   in `assets/tessdata`.
-/// * Windows: a local Tesseract installation (`tesseract.exe`), fed with
-///   the bundled models so Greek works even without the language pack.
+/// * Android, iOS and web: the `tesseract_ocr` plugin (Tesseract4Android,
+///   SwiftyTesseract and Tesseract.js) with the Greek and English models
+///   bundled in `assets/tessdata`.
+/// * Windows, macOS and Linux: a local Tesseract installation (the
+///   `tesseract` program), fed with the bundled models so Greek works even
+///   without the language pack.
 class OcrService extends ChangeNotifier {
   /// Models bundled with the app (tessdata_fast).
   static const languages = 'ell+eng';
@@ -28,17 +28,21 @@ class OcrService extends ChangeNotifier {
   String? cliExecutable;
   bool detecting = false;
 
-  static bool get _windows => !kIsWeb && defaultTargetPlatform == TargetPlatform.windows;
+  static bool get _desktop =>
+      !kIsWeb &&
+      (defaultTargetPlatform == TargetPlatform.windows ||
+          defaultTargetPlatform == TargetPlatform.macOS ||
+          defaultTargetPlatform == TargetPlatform.linux);
 
   /// Whether this platform needs an external Tesseract program.
-  bool get needsExternalTesseract => _windows;
+  bool get needsExternalTesseract => _desktop;
 
-  bool get available => !_windows || cliExecutable != null;
+  bool get available => !_desktop || cliExecutable != null;
 
   Future<void> init() => detect();
 
   Future<void> detect() async {
-    if (!_windows) return;
+    if (!_desktop) return;
     detecting = true;
     notifyListeners();
     try {
@@ -52,8 +56,9 @@ class OcrService extends ChangeNotifier {
 
   /// Recognises the text of one PNG image.
   Future<String> recognize(Uint8List png) async {
-    if (_windows) {
-      final exe = cliExecutable;
+    if (_desktop) {
+      final exe = cliExecutable ?? await platform.detectTesseract();
+      cliExecutable = exe;
       if (exe == null) throw OcrUnavailableException();
       final tessdata = await platform.bundledTessdataDir(_loadAsset);
       return platform.runTesseract(exe, png, tessdata, languages);
@@ -73,11 +78,6 @@ class OcrService extends ChangeNotifier {
     final path = await platform.writeTemp(png);
     try {
       return await TesseractOcr.extractText(path, config: config);
-    } on PlatformException catch (e) {
-      if (defaultTargetPlatform == TargetPlatform.macOS || defaultTargetPlatform == TargetPlatform.linux) {
-        throw OcrUnavailableException(detail: e.message);
-      }
-      rethrow;
     } finally {
       await platform.deleteTemp(path);
     }
@@ -94,13 +94,14 @@ class OcrUnavailableException implements Exception {
   final String? detail;
 
   @override
-  String toString() {
-    final hint = switch (defaultTargetPlatform) {
-      TargetPlatform.windows => 'install Tesseract OCR (github.com/UB-Mannheim/tesseract/wiki)',
-      TargetPlatform.macOS => 'install Tesseract with "brew install tesseract"',
-      TargetPlatform.linux => 'install Tesseract (e.g. "sudo apt install tesseract-ocr")',
-      _ => 'Tesseract is not available',
-    };
-    return 'Text recognition needs Tesseract: $hint.${detail == null ? '' : ' ($detail)'}';
-  }
+  String toString() =>
+      'Text recognition needs Tesseract: $tesseractInstallHint${detail == null ? '' : ' ($detail)'}';
 }
+
+/// How to install Tesseract on this platform.
+String get tesseractInstallHint => switch (defaultTargetPlatform) {
+      TargetPlatform.windows => 'github.com/UB-Mannheim/tesseract/wiki',
+      TargetPlatform.macOS => 'brew install tesseract',
+      TargetPlatform.linux => 'sudo apt install tesseract-ocr',
+      _ => 'tesseract-ocr.github.io',
+    };

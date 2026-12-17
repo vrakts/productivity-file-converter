@@ -4,6 +4,7 @@ import '../../app/scope.dart';
 import '../../app/settings.dart';
 import '../../app/strings.dart';
 import '../../core/pipeline.dart';
+import '../../services/ocr/ocr_service.dart';
 import '../../services/output/file_output.dart';
 import '../shell.dart';
 
@@ -100,7 +101,7 @@ class _SettingsPageState extends State<SettingsPage> {
                   ? s.ocrReady
                   : converter.ocr.cliExecutable != null
                       ? s.tesseractFound(converter.ocr.cliExecutable!)
-                      : s.tesseractNotFound),
+                      : s.tesseractNotFound(tesseractInstallHint)),
               trailing: converter.ocr.needsExternalTesseract
                   ? FilledButton.tonal(
                       onPressed: converter.ocr.detecting ? null : converter.ocr.detect, child: Text(s.detect))

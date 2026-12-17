@@ -46,7 +46,9 @@ dependencies:
   html: ^0.15.8
   web: ^1.1.2
   printing: ^5.15.1
-  tesseract_ocr: ^0.6.0
+  # Patched copy: see third_party/tesseract_ocr/VENDORED.md.
+  tesseract_ocr:
+    path: third_party/tesseract_ocr
   path_provider: ^2.1.6
   image: ^4.13.1
 
