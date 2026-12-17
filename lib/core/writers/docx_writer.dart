@@ -54,18 +54,18 @@ class DocxWriter {
   }
 
   String _p(List<TextRun> runs,
-      {String? style, Align align = Align.left, int? numId, int level = 0}) {
+      {String? style, ParaAlign align = ParaAlign.left, int? numId, int level = 0}) {
     final ppr = StringBuffer();
     if (style != null) ppr.write('<w:pStyle w:val="$style"/>');
     if (numId != null) {
       ppr.write('<w:pStyle w:val="ListParagraph"/><w:numPr><w:ilvl w:val="$level"/><w:numId w:val="$numId"/></w:numPr>');
     }
-    if (align != Align.left) {
+    if (align != ParaAlign.left) {
       ppr.write('<w:jc w:val="${switch (align) {
-        Align.center => 'center',
-        Align.right => 'right',
-        Align.justify => 'both',
-        Align.left => 'left',
+        ParaAlign.center => 'center',
+        ParaAlign.right => 'right',
+        ParaAlign.justify => 'both',
+        ParaAlign.left => 'left',
       }}"/>');
     }
     final sb = StringBuffer('<w:p>');
@@ -119,7 +119,7 @@ class DocxWriter {
         sb.write('</w:tcPr>');
         final lines = cell.text.split('\n');
         for (final line in lines) {
-          final align = cell.number != null ? Align.right : Align.left;
+          final align = cell.number != null ? ParaAlign.right : ParaAlign.left;
           sb.write(_p([TextRun(line, bold: cell.bold || header)], align: align));
         }
         sb.write('</w:tc>');

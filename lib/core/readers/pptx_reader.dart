@@ -92,7 +92,7 @@ class PptxReader {
       final hasBullet = pPr?.child('buChar') != null || pPr?.child('buAutoNum') != null;
       final noBullet = pPr?.child('buNone') != null;
       if (phType == 'subTitle') {
-        out.add(ParagraphBlock(runs, align: Align.center));
+        out.add(ParagraphBlock(runs, align: ParaAlign.center));
       } else if ((isBodyPlaceholder && !noBullet) || hasBullet) {
         out.add(ListItemBlock(runs, level: lvl, ordered: pPr?.child('buAutoNum') != null));
       } else {

@@ -40,7 +40,7 @@ List<TextRun> normalizeRuns(List<TextRun> runs) {
   return out;
 }
 
-enum Align { left, center, right, justify }
+enum ParaAlign { left, center, right, justify }
 
 sealed class DocBlock {
   const DocBlock();
@@ -57,12 +57,12 @@ class HeadingBlock extends DocBlock {
 }
 
 class ParagraphBlock extends DocBlock {
-  ParagraphBlock(this.runs, {this.align = Align.left});
-  ParagraphBlock.text(String text, {this.align = Align.left})
+  ParagraphBlock(this.runs, {this.align = ParaAlign.left});
+  ParagraphBlock.text(String text, {this.align = ParaAlign.left})
       : runs = [TextRun(text)];
 
   final List<TextRun> runs;
-  final Align align;
+  final ParaAlign align;
   String get text => runsText(runs);
 }
 

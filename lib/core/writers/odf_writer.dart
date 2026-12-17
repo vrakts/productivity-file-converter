@@ -174,10 +174,10 @@ class OdfWriter {
           }
         case ParagraphBlock p:
           final base = switch (p.align) {
-            Align.center => 'Pc',
-            Align.right => 'Pr',
-            Align.justify => 'Pj',
-            Align.left => 'Standard',
+            ParaAlign.center => 'Pc',
+            ParaAlign.right => 'Pr',
+            ParaAlign.justify => 'Pj',
+            ParaAlign.left => 'Standard',
           };
           body.write('<text:p text:style-name="${pStyle(base)}">${_runs(p.runs)}</text:p>');
         case ListItemBlock():
@@ -277,7 +277,7 @@ class OdfWriter {
             ParagraphBlock p => p.runs,
             _ => const <TextRun>[],
           };
-          final center = b is ParagraphBlock && b.align == Align.center;
+          final center = b is ParagraphBlock && b.align == ParaAlign.center;
           body.write('<text:p text:style-name="${center ? 'Ppc' : 'Pp'}">${_runs(runs)}</text:p>');
           k++;
         }

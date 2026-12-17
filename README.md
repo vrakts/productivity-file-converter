@@ -1,17 +1,135 @@
-# file_converter
+# File Converter · Μετατροπέας Αρχείων
 
-A new Flutter project.
+Εφαρμογή Flutter για μετατροπή αρχείων γραφείου μεταξύ τους. Τρέχει σε
+**Windows, macOS, Linux, Android, iOS και web** από τον ίδιο κώδικα. Οι
+μετατροπές γίνονται τοπικά, στη συσκευή: κανένα αρχείο δεν ανεβαίνει σε
+διακομιστή.
 
-## Getting Started
+## Υποστηριζόμενες μορφές
 
-This project is a starting point for a Flutter application.
+| Κατηγορία        | Μορφές                                   |
+| ---------------- | ---------------------------------------- |
+| Έγγραφα          | Word `.docx`, OpenDocument `.odt`, `.rtf` |
+| Λογιστικά φύλλα  | Excel `.xlsx`, OpenDocument `.ods`, `.csv`/`.tsv` |
+| Παρουσιάσεις     | PowerPoint `.pptx`, OpenDocument `.odp`  |
+| PDF              | `.pdf`                                   |
+| Web & κείμενο    | `.html`, Markdown `.md`, `.txt`          |
 
-A few resources to get you started if this is your first Flutter project:
+Κάθε μορφή μετατρέπεται σε **οποιαδήποτε** άλλη (132 συνδυασμοί). Όταν
+αλλάζει το είδος του αρχείου, το περιεχόμενο προσαρμόζεται:
 
-- [Learn Flutter](https://docs.flutter.dev/get-started/learn-flutter)
-- [Write your first Flutter app](https://docs.flutter.dev/get-started/codelab)
-- [Flutter learning resources](https://docs.flutter.dev/reference/learning-resources)
+- έγγραφο → παρουσίαση: μία διαφάνεια ανά επικεφαλίδα· οι μεγάλοι πίνακες μοιράζονται σε πολλές διαφάνειες
+- έγγραφο → λογιστικό φύλλο: κάθε πίνακας γίνεται φύλλο, το κείμενο μπαίνει σε φύλλο «Text»
+- λογιστικό φύλλο → έγγραφο/PDF: κάθε φύλλο γίνεται πίνακας με τίτλο
+- CSV με πολλά φύλλα: αποθηκεύεται ως ZIP με ένα CSV ανά φύλλο
 
-For help getting started with Flutter development, view the
-[online documentation](https://docs.flutter.dev/), which offers tutorials,
-samples, guidance on mobile development, and a full API reference.
+Τα παλιά δυαδικά `.doc`, `.xls`, `.ppt` ανοίγουν όταν υπάρχει LibreOffice (desktop).
+
+## Λειτουργίες
+
+- Μεταφορά και απόθεση (drag & drop) ή επιλογή πολλών αρχείων μαζί
+- Ξεχωριστή μορφή προορισμού ανά αρχείο ή «Μετατροπή όλων σε…»
+- **Συγχώνευση** πολλών αρχείων σε ένα (π.χ. πολλά Word και Excel σε ένα PDF)
+- Γρήγορες μετατροπές με ένα κλικ (Word → PDF, PDF → Word, Excel → CSV…)
+- Προεπισκόπηση του περιεχομένου πριν τη μετατροπή
+- Αποθήκευση, «Αποθήκευση όλων» (φάκελος σε desktop, ZIP σε κινητό/web) και κοινοποίηση
+- Αυτόματη αποθήκευση σε φάκελο (desktop)
+- Ιστορικό μετατροπών (μόνο ονόματα και μορφές, ποτέ περιεχόμενο)
+- Ελληνικά και Αγγλικά, φωτεινό και σκοτεινό θέμα, προσαρμοστικό layout για κινητό, tablet και desktop
+- Αναγνώριση της πραγματικής μορφής από την υπογραφή του αρχείου (λάθος κατάληξη δεν πειράζει)
+
+## Μηχανές μετατροπής
+
+1. **Ενσωματωμένη (καθαρή Dart)** — δουλεύει παντού και χωρίς σύνδεση. Κάθε
+   αρχείο διαβάζεται σε ένα ουδέτερο μοντέλο εγγράφου (επικεφαλίδες,
+   παράγραφοι με έντονα/πλάγια/υπογραμμισμένα, λίστες με επίπεδα, πίνακες,
+   αλλαγές σελίδας, φύλλα, διαφάνειες με σημειώσεις) και γράφεται από εκεί
+   σε κάθε μορφή. Δεν μεταφέρει εικόνες και ακριβή διάταξη σελίδας.
+2. **LibreOffice (desktop)** — αν είναι εγκατεστημένο, η εφαρμογή το
+   εντοπίζει μόνη της και το χρησιμοποιεί όπου δίνει καλύτερο αποτέλεσμα
+   (π.χ. Word → PDF, Excel → ODS), κρατώντας διάταξη, εικόνες και στυλ. Η
+   επιλογή γίνεται στις Ρυθμίσεις: Αυτόματη / Ενσωματωμένη / LibreOffice.
+
+Για PDF: εξάγεται το κείμενο (με σωστά κενά, επικεφαλίδες από το μέγεθος
+γραμματοσειράς, λίστες και απλούς πίνακες). Τα σκαναρισμένα PDF δεν έχουν
+κείμενο και χρειάζονται OCR, που δεν περιλαμβάνεται. Τα κρυπτογραφημένα PDF
+δεν υποστηρίζονται.
+
+Τα PDF που δημιουργούνται ενσωματώνουν τη γραμματοσειρά Liberation Sans
+(SIL OFL), ώστε ελληνικά και κυριλλικά να εμφανίζονται σωστά.
+
+## Εκτέλεση
+
+Χρειάζεται [Flutter](https://docs.flutter.dev/get-started/install) 3.50 ή νεότερο (Dart 3.14).
+
+```bash
+flutter pub get
+```
+
+```bash
+flutter run -d chrome     # ή: -d windows, -d macos, -d linux, ή συνδεδεμένο κινητό
+```
+
+Build ανά πλατφόρμα:
+
+```bash
+flutter build web --release
+```
+
+```bash
+flutter build windows --release
+```
+
+```bash
+flutter build apk --release
+```
+
+(αντίστοιχα `macos`, `linux`, `ios`). Στο macOS το sandbox είναι
+απενεργοποιημένο ώστε η εφαρμογή να μπορεί να καλεί το LibreOffice· για
+App Store ενεργοποιήστε το στα `macos/Runner/*.entitlements` (η
+ενσωματωμένη μηχανή λειτουργεί κανονικά μέσα στο sandbox).
+
+### Γραμμή εντολών
+
+Η μηχανή δεν εξαρτάται από το Flutter, οπότε τρέχει και από τερματικό:
+
+```bash
+dart run tool/convert.dart report.docx pdf out/
+```
+
+```bash
+dart run tool/convert.dart --all report.docx out/
+```
+
+### Tests
+
+```bash
+flutter test
+```
+
+Τα tests μετατρέπουν ένα δείγμα σε κάθε μορφή και πίσω, ελέγχουν κάθε
+συνδυασμό πηγής/προορισμού, και (αν υπάρχει) τη μηχανή LibreOffice.
+
+## Δομή κώδικα
+
+```
+lib/
+  core/                 καθαρή Dart, χωρίς Flutter
+    doc_model.dart      ουδέτερο μοντέλο εγγράφου
+    formats.dart        ορισμοί μορφών
+    transforms.dart     προσαρμογή σε σελίδες / φύλλα / διαφάνειες, συγχώνευση
+    pipeline.dart       ανάγνωση → μοντέλο → εγγραφή, αναγνώριση μορφής
+    readers/            docx, xlsx, pptx, odt/ods/odp, pdf, rtf, csv, html, md, txt
+    writers/            docx, xlsx, pptx, odt/ods/odp, pdf, rtf, csv, html, md, txt
+  services/
+    converter_service.dart   επιλογή μηχανής, εκτέλεση σε isolate
+    libreoffice/             εντοπισμός και κλήση LibreOffice (desktop)
+    output/                  αποθήκευση, ZIP, κοινοποίηση ανά πλατφόρμα
+  app/                  ρυθμίσεις, ιστορικό, ουρά αρχείων, κείμενα (el/en)
+  ui/                   σελίδες και widgets
+tool/convert.dart       εργαλείο γραμμής εντολών
+test/                   tests μετατροπών και UI
+```
+
+Για νέα μορφή αρκεί ένας reader (αρχείο → `DocModel`) και ένας writer
+(`DocModel` → αρχείο) και μια εγγραφή στο `DocFormat`.

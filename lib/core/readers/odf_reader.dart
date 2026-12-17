@@ -12,7 +12,7 @@ class _TextStyle {
   bool pageBreakBefore = false;
   bool pageBreakAfter = false;
   String? parent;
-  Align? align;
+  ParaAlign? align;
 }
 
 /// Reads OpenDocument text (.odt), spreadsheet (.ods) and presentation
@@ -79,9 +79,9 @@ class OdfReader {
           st.pageBreakBefore = pp.attr('break-before') == 'page';
           st.pageBreakAfter = pp.attr('break-after') == 'page';
           st.align = switch (pp.attr('text-align')) {
-            'center' => Align.center,
-            'end' || 'right' => Align.right,
-            'justify' => Align.justify,
+            'center' => ParaAlign.center,
+            'end' || 'right' => ParaAlign.right,
+            'justify' => ParaAlign.justify,
             _ => null,
           };
         }
@@ -142,7 +142,7 @@ class OdfReader {
             out.add(HeadingBlock(l, runs));
           } else {
             out.add(ParagraphBlock(runs,
-                align: _resolve(style, (s) => s.align) ?? Align.left));
+                align: _resolve(style, (s) => s.align) ?? ParaAlign.left));
           }
           if (_resolve(style, (s) => s.pageBreakAfter ? true : null) == true) {
             out.add(const PageBreakBlock());
@@ -359,7 +359,7 @@ class OdfReader {
                   if (cls == 'subtitle') {
                     for (final b in inner) {
                       if (b is ParagraphBlock) {
-                        blocks.add(ParagraphBlock(b.runs, align: Align.center));
+                        blocks.add(ParagraphBlock(b.runs, align: ParaAlign.center));
                       } else {
                         blocks.add(b);
                       }

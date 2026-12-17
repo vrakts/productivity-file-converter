@@ -379,10 +379,10 @@ class _Walker {
         _flush();
         final runs = _collectInline(n);
         final align = switch ((n.attributes['align'] ?? _cssAlign(n))?.toLowerCase()) {
-          'center' => Align.center,
-          'right' => Align.right,
-          'justify' => Align.justify,
-          _ => Align.left,
+          'center' => ParaAlign.center,
+          'right' => ParaAlign.right,
+          'justify' => ParaAlign.justify,
+          _ => ParaAlign.left,
         };
         if (runsText(runs).isNotEmpty) {
           out.add(ParagraphBlock(
@@ -531,7 +531,7 @@ class _Rtf {
   int? _outline;
   int? _listLevel;
   bool _inTable = false;
-  Align _align = Align.left;
+  ParaAlign _align = ParaAlign.left;
   final _cells = <Cell>[];
   final _rows = <List<Cell>>[];
   final _cellParas = <String>[];
@@ -676,13 +676,13 @@ class _Rtf {
         _outline = null;
         _listLevel = null;
         _inTable = false;
-        _align = Align.left;
+        _align = ParaAlign.left;
       case 'qc':
-        _align = Align.center;
+        _align = ParaAlign.center;
       case 'qr':
-        _align = Align.right;
+        _align = ParaAlign.right;
       case 'qj':
-        _align = Align.justify;
+        _align = ParaAlign.justify;
       case 'outlinelevel':
         _outline = param;
       case 'ls':

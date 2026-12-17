@@ -1,30 +1,66 @@
-// This is a basic Flutter widget test.
-//
-// To perform an interaction with a widget in your test, use the WidgetTester
-// utility in the flutter_test package. For example, you can send tap and scroll
-// gestures. You can also use WidgetTester to find child widgets in the widget
-// tree, read text, and verify that the values of widget properties are correct.
+import 'dart:convert';
+import 'dart:typed_data';
 
+import 'package:file_converter/app/history.dart';
+import 'package:file_converter/app/jobs.dart';
+import 'package:file_converter/app/settings.dart';
+import 'package:file_converter/core/formats.dart';
+import 'package:file_converter/main.dart';
+import 'package:file_converter/services/converter_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
-import 'package:file_converter/main.dart';
+Future<FileConverterApp> buildApp({String language = 'en'}) async {
+  SharedPreferences.setMockInitialValues({'language': language});
+  final settings = SettingsController();
+  await settings.load();
+  final history = HistoryController();
+  await history.load();
+  final converter = ConverterService(settings);
+  final jobs = JobsController(converter, history, settings);
+  return FileConverterApp(settings: settings, history: history, converter: converter, jobs: jobs);
+}
 
 void main() {
-  testWidgets('Counter increments smoke test', (WidgetTester tester) async {
-    // Build our app and trigger a frame.
-    await tester.pumpWidget(const MyApp());
+  testWidgets('convert page shows the drop zone and quick actions', (tester) async {
+    tester.view.physicalSize = const Size(1280, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(await buildApp());
+    await tester.pumpAndSettle();
+    expect(find.text('File Converter'), findsWidgets);
+    expect(find.text('Drop files here'), findsOneWidget);
+    expect(find.text('Word → PDF'), findsOneWidget);
+  });
 
-    // Verify that our counter starts at 0.
-    expect(find.text('0'), findsOneWidget);
-    expect(find.text('1'), findsNothing);
+  testWidgets('added files appear with a target format', (tester) async {
+    tester.view.physicalSize = const Size(1280, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final app = await buildApp();
+    await tester.pumpWidget(app);
+    final rejected = app.jobs.addFiles([
+      ('notes.md', Uint8List.fromList(utf8.encode('# Hi\n\ntext'))),
+      ('image.png', Uint8List.fromList([0x89, 0x50, 0x4E, 0x47])),
+    ]);
+    await tester.pumpAndSettle();
+    expect(rejected, ['image.png']);
+    expect(find.text('notes.md'), findsOneWidget);
+    expect(app.jobs.jobs.single.target, DocFormat.docx);
+    expect(find.text('Convert all'), findsOneWidget);
+  });
 
-    // Tap the '+' icon and trigger a frame.
-    await tester.tap(find.byIcon(Icons.add));
-    await tester.pump();
-
-    // Verify that our counter has incremented.
-    expect(find.text('0'), findsNothing);
-    expect(find.text('1'), findsOneWidget);
+  testWidgets('greek interface and phone layout', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(await buildApp(language: 'el'));
+    await tester.pumpAndSettle();
+    expect(find.text('Σύρετε αρχεία εδώ'), findsOneWidget);
+    expect(find.byType(NavigationBar), findsOneWidget);
+    await tester.tap(find.text('Ρυθμίσεις'));
+    await tester.pumpAndSettle();
+    expect(find.text('Γλώσσα'), findsOneWidget);
   });
 }

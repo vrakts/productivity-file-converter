@@ -96,17 +96,17 @@ class PptxWriter {
 
   String _paragraph(DocBlock b) {
     final (runs, lvl, bullet, ordered, align) = switch (b) {
-      ListItemBlock l => (l.runs, l.level.clamp(0, 8), true, l.ordered, Align.left),
+      ListItemBlock l => (l.runs, l.level.clamp(0, 8), true, l.ordered, ParaAlign.left),
       ParagraphBlock p => (p.runs, 0, false, false, p.align),
-      HeadingBlock h => (h.runs.map((r) => r.copyWith(bold: true)).toList(), 0, false, false, Align.left),
-      _ => (const <TextRun>[], 0, false, false, Align.left),
+      HeadingBlock h => (h.runs.map((r) => r.copyWith(bold: true)).toList(), 0, false, false, ParaAlign.left),
+      _ => (const <TextRun>[], 0, false, false, ParaAlign.left),
     };
     final sb = StringBuffer('<a:p><a:pPr');
     if (lvl > 0) sb.write(' lvl="$lvl"');
     if (!bullet) sb.write(' marL="0" indent="0"');
     if (bullet && ordered) sb.write(' marL="${457200 + 457200 * lvl}" indent="-457200"');
-    if (align == Align.center) sb.write(' algn="ctr"');
-    if (align == Align.right) sb.write(' algn="r"');
+    if (align == ParaAlign.center) sb.write(' algn="ctr"');
+    if (align == ParaAlign.right) sb.write(' algn="r"');
     sb.write('>');
     if (!bullet) {
       sb.write('<a:buNone/>');

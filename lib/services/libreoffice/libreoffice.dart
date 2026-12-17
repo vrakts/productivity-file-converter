@@ -38,5 +38,9 @@ String loFilter(DocFormat to, LoFamily family) => switch (to) {
       DocFormat.txt => 'txt:Text (encoded):UTF8',
       DocFormat.html => family == LoFamily.calc ? 'html:HTML (StarCalc)' : 'html:XHTML Writer File:UTF8',
       DocFormat.pdf => 'pdf',
+      DocFormat.docx => 'docx:MS Word 2007 XML',
+      DocFormat.odt => 'odt:writer8',
+      DocFormat.xlsx => 'xlsx:Calc MS Excel 2007 XML',
+      DocFormat.pptx => 'pptx:Impress MS PowerPoint 2007 XML',
       _ => to.extension,
     };

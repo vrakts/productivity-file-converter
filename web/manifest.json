@@ -1,11 +1,11 @@
 {
-    "name": "file_converter",
-    "short_name": "file_converter",
+    "name": "File Converter",
+    "short_name": "Converter",
     "start_url": ".",
     "display": "standalone",
-    "background_color": "#0175C2",
-    "theme_color": "#0175C2",
-    "description": "A new Flutter project.",
+    "background_color": "#F5F7FB",
+    "theme_color": "#3557A8",
+    "description": "Convert Word, Excel, PowerPoint, PDF and OpenDocument files on your device.",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [

@@ -65,10 +65,10 @@ class HtmlWriter {
           sb.write('<h$l>${_runs(h.runs)}</h$l>\n');
         case ParagraphBlock p:
           final style = switch (p.align) {
-            Align.center => ' style="text-align:center"',
-            Align.right => ' style="text-align:right"',
-            Align.justify => ' style="text-align:justify"',
-            Align.left => '',
+            ParaAlign.center => ' style="text-align:center"',
+            ParaAlign.right => ' style="text-align:right"',
+            ParaAlign.justify => ' style="text-align:justify"',
+            ParaAlign.left => '',
           };
           sb.write(p.text.isEmpty ? '<p>&nbsp;</p>\n' : '<p$style>${_runs(p.runs)}</p>\n');
         case ListItemBlock():
@@ -341,10 +341,10 @@ class RtfWriter {
           sb.write('\\pard\\plain$lvl\\sb240\\sa120\\keepn\\b\\fs$size\\cf${h.level <= 1 ? 1 : 2} ${_runs(h.runs)}\\par\n');
         case ParagraphBlock p:
           final q = switch (p.align) {
-            Align.center => '\\qc',
-            Align.right => '\\qr',
-            Align.justify => '\\qj',
-            Align.left => '\\ql',
+            ParaAlign.center => '\\qc',
+            ParaAlign.right => '\\qr',
+            ParaAlign.justify => '\\qj',
+            ParaAlign.left => '\\ql',
           };
           sb.write('\\pard\\plain$q\\sa120\\fs22 ${_runs(p.runs)}\\par\n');
         case ListItemBlock l:

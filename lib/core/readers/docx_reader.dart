@@ -65,10 +65,10 @@ class DocxReader {
     }
     final numPr = pPr?.child('numPr');
     final align = switch (pPr?.child('jc')?.attr('val')) {
-      'center' => Align.center,
-      'right' || 'end' => Align.right,
-      'both' || 'distribute' => Align.justify,
-      _ => Align.left,
+      'center' => ParaAlign.center,
+      'right' || 'end' => ParaAlign.right,
+      'both' || 'distribute' => ParaAlign.justify,
+      _ => ParaAlign.left,
     };
 
     if (norm.isNotEmpty || (heading == null && numPr == null)) {

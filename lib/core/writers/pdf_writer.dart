@@ -95,6 +95,7 @@ class PdfWriter {
         case HeadingBlock h:
           out.add(_heading(h));
         case ParagraphBlock p:
+          _counters.clear();
           out.add(p.text.isEmpty
               ? pw.SizedBox(height: 8)
               : pw.Padding(
@@ -102,16 +103,17 @@ class PdfWriter {
                   child: pw.RichText(
                     text: _spans(p.runs, const pw.TextStyle(fontSize: 11, color: _ink, lineSpacing: 2)),
                     textAlign: switch (p.align) {
-                      Align.center => pw.TextAlign.center,
-                      Align.right => pw.TextAlign.right,
-                      Align.justify => pw.TextAlign.justify,
-                      Align.left => pw.TextAlign.left,
+                      ParaAlign.center => pw.TextAlign.center,
+                      ParaAlign.right => pw.TextAlign.right,
+                      ParaAlign.justify => pw.TextAlign.justify,
+                      ParaAlign.left => pw.TextAlign.left,
                     },
                     overflow: pw.TextOverflow.span,
                   )));
         case ListItemBlock l:
           out.add(_listItem(l, 11));
         case TableBlock t:
+          _counters.clear();
           if (t.rows.isNotEmpty) {
             out.add(pw.Padding(
                 padding: const pw.EdgeInsets.symmetric(vertical: 6),
@@ -121,7 +123,6 @@ class PdfWriter {
           out.add(pw.NewPage());
       }
     }
-    // Number ordered list items.
     return out;
   }
 
@@ -238,7 +239,7 @@ class PdfWriter {
               ParagraphBlock p => pw.Padding(
                   padding: const pw.EdgeInsets.only(bottom: 6),
                   child: pw.RichText(
-                      textAlign: p.align == Align.center ? pw.TextAlign.center : pw.TextAlign.left,
+                      textAlign: p.align == ParaAlign.center ? pw.TextAlign.center : pw.TextAlign.left,
                       text: _spans(p.runs, const pw.TextStyle(fontSize: 15, color: _ink)))),
               HeadingBlock h => pw.Padding(
                   padding: const pw.EdgeInsets.only(bottom: 6, top: 4),
