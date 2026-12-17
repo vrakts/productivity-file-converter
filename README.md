@@ -84,6 +84,24 @@ Excel, Markdown κ.λπ. Το αναγνωρισμένο κείμενο δομε
 Τα PDF που δημιουργούνται ενσωματώνουν τη γραμματοσειρά Liberation Sans
 (SIL OFL), ώστε ελληνικά και κυριλλικά να εμφανίζονται σωστά.
 
+## Λήψη έτοιμων εκτελέσιμων
+
+Κάθε έκδοση βρίσκεται στη σελίδα **Releases** του repo:
+
+| Πλατφόρμα | Αρχείο | Εγκατάσταση |
+| --- | --- | --- |
+| Android | `file-converter-android.apk` | Άνοιγμα του αρχείου στο κινητό (επιτρέψτε την «εγκατάσταση από άγνωστες πηγές») |
+| Windows | `file-converter-windows-x64.zip` | Αποσυμπίεση και εκτέλεση του `file_converter.exe` |
+| Linux | `file-converter-linux-x64.tar.gz` | Αποσυμπίεση και εκτέλεση του `bundle/file_converter` (χρειάζεται `sudo apt install libgtk-3-0 tesseract-ocr`) |
+| macOS | `file-converter-macos.zip` | Αποσυμπίεση· την πρώτη φορά δεξί κλικ → «Άνοιγμα», γιατί η εφαρμογή δεν είναι υπογεγραμμένη |
+| Web | `file-converter-web.zip` | Ανέβασμα των αρχείων σε οποιονδήποτε στατικό web server |
+
+Τα εκτελέσιμα φτιάχνονται από το GitHub Actions (`.github/workflows/build.yml`):
+σε κάθε push στο `main` και σε κάθε pull request μένουν ως artifacts στη
+σελίδα του run, και όταν ανεβαίνει tag `v*` (π.χ. `v1.0.0`) δημιουργείται
+αυτόματα Release με όλα τα αρχεία. Για iOS χρειάζεται λογαριασμός Apple
+Developer και υπογραφή, οπότε δεν περιλαμβάνεται.
+
 ## Εκτέλεση
 
 Χρειάζεται [Flutter](https://docs.flutter.dev/get-started/install) 3.50 ή νεότερο (Dart 3.14).
