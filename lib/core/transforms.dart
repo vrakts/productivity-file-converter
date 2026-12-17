@@ -93,8 +93,9 @@ List<SheetData> toSheets(DocModel m) {
       }
     }
   }
-  if (sheets.isEmpty || textRows.length > 3) {
-    sheets.insert(sheets.isEmpty ? 0 : sheets.length, SheetData(unique('Text'), textRows));
+  // Keep the document's text too, after its tables.
+  if (sheets.isEmpty || textRows.isNotEmpty) {
+    sheets.add(SheetData(unique('Text'), textRows));
   }
   return sheets;
 }

@@ -120,6 +120,20 @@ void main() {
     }
   });
 
+  test('short text next to a table is kept in spreadsheets', () {
+    final model = DocModel(title: 'Doc', sections: [
+      DocSection(SectionKind.page, [
+        ParagraphBlock.text('Note above the table'),
+        TableBlock([
+          [const Cell('a'), const Cell('b')]
+        ]),
+      ])
+    ]);
+    final sheets = toSheets(model);
+    expect(sheets.map((s) => s.name), ['Table 1', 'Text']);
+    expect(sheets.last.rows.single.single.text, 'Note above the table');
+  });
+
   test('a document becomes slides split at headings', () {
     final model = readDocument(md(), DocFormat.md, 'Report');
     final slides = toSlides(model);

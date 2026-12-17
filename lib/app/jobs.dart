@@ -146,6 +146,7 @@ class JobsController extends ChangeNotifier {
   }
 
   Future<void> convertOne(FileJob job) async {
+    if (job.status == JobStatus.converting) return;
     job
       ..status = JobStatus.converting
       ..error = null
@@ -206,7 +207,8 @@ class JobsController extends ChangeNotifier {
         await _merge();
       } else {
         for (final j in List.of(jobs)) {
-          if (j.status != JobStatus.done) await convertOne(j);
+          // Skip finished files and files already being converted.
+          if (j.status == JobStatus.ready || j.status == JobStatus.failed) await convertOne(j);
         }
       }
     } finally {
@@ -216,6 +218,7 @@ class JobsController extends ChangeNotifier {
   }
 
   Future<void> _merge() async {
+    if (jobs.any((j) => j.status == JobStatus.converting)) return;
     final target = bulkTarget ?? jobs.first.target;
     mergedOutput = null;
     mergedError = null;
