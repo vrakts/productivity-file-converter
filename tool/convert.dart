@@ -51,9 +51,16 @@ Future<void> main(List<String> args) async {
 }
 
 PdfFontData? _fonts() {
-  final dir = '${File(Platform.script.toFilePath()).parent.parent.path}/assets/fonts';
+  // Next to the script (dart run) or in the current folder (compiled).
+  final dir = [
+    '${File(Platform.script.toFilePath()).parent.parent.path}/assets/fonts',
+    '${Directory.current.path}/assets/fonts',
+  ].firstWhere((d) => File('$d/LiberationSans-Regular.ttf').existsSync(), orElse: () => '');
+  if (dir.isEmpty) {
+    stderr.writeln('Warning: assets/fonts not found; PDF output will only show Latin-1 text.');
+    return null;
+  }
   File f(String n) => File('$dir/LiberationSans-$n.ttf');
-  if (!f('Regular').existsSync()) return null;
   ByteData byteDataOf(File file) => file.readAsBytesSync().buffer.asByteData();
   return PdfFontData(
     regular: byteDataOf(f('Regular')),

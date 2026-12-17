@@ -51,6 +51,160 @@ class PdfReader {
       r'^((page|σελίδα|σελ\.)\s*)?\d{1,4}(\s*(/|of|από|-)\s*\d{1,4})?$',
       caseSensitive: false);
 
+  static final _marker = RegExp(r'^([•▪◦●■\-–*]|\d{1,3}[.)]|[a-zA-Zα-ω][.)])$');
+
+  /// A line with at least one gap wider than a generous word space looks
+  /// like a table row (cells are padded apart).
+  static bool _gappy(_Line l) {
+    // The gap after a bullet or list number does not count.
+    final start = l.segs.length > 1 && _marker.hasMatch(l.segs.first.text) ? 2 : 1;
+    for (var k = start; k < l.segs.length; k++) {
+      if (l.segs[k].x0 - l.segs[k - 1].x1 > l.size * 0.6) return true;
+    }
+    return false;
+  }
+
+  /// Finds tables: closely spaced rows whose words line up in two or more
+  /// aligned columns. Returns, per first line index, the table and the index
+  /// after its last line.
+  Map<int, ({TableBlock block, int end})> _findTables(List<_Line> lines) {
+    final out = <int, ({TableBlock block, int end})>{};
+    var i = 0;
+    while (i < lines.length) {
+      if (!_gappy(lines[i])) {
+        i++;
+        continue;
+      }
+      // Extend over gappy rows and single cells between them.
+      var j = i + 1;
+      while (j < lines.length) {
+        final gap = (lines[j - 1].y - lines[j].y).abs();
+        final size = math.max(lines[j].size, lines[j - 1].size);
+        if (gap > size * 3.6 || gap < size * 0.5) break;
+        if (!_gappy(lines[j]) && lines[j].segs.length > 2) break;
+        j++;
+      }
+      while (j > i + 1 && !_gappy(lines[j - 1])) {
+        j--;
+      }
+      final table = j - i >= 2 ? _tableIn(lines.sublist(i, j)) : null;
+      if (table != null) {
+        out[i] = (block: table, end: j);
+        i = j;
+      } else {
+        i++;
+      }
+    }
+    return out;
+  }
+
+  TableBlock? _tableIn(List<_Line> rows) {
+    final sizes = rows.map((l) => l.size).toList()..sort();
+    final size = sizes[sizes.length ~/ 2];
+    if (rows.any((l) => (l.size - size).abs() > size * 0.25)) return null;
+
+    // Column bands: the union of overlapping word extents.
+    final spans = [
+      for (final l in rows)
+        for (final s in l.segs) [s.x0, s.x1]
+    ]..sort((p, q) => p[0].compareTo(q[0]));
+    var bands = <List<double>>[];
+    for (final s in spans) {
+      if (bands.isNotEmpty && s[0] <= bands.last[1] + size * 0.15) {
+        if (s[1] > bands.last[1]) bands.last[1] = s[1];
+      } else {
+        bands.add([s[0], s[1]]);
+      }
+    }
+
+    int bandOf(_Seg s, List<List<double>> bs) {
+      var best = 0;
+      var bestOverlap = double.negativeInfinity;
+      for (var c = 0; c < bs.length; c++) {
+        final overlap = math.min(s.x1, bs[c][1]) - math.max(s.x0, bs[c][0]);
+        if (overlap > bestOverlap) {
+          bestOverlap = overlap;
+          best = c;
+        }
+      }
+      return best;
+    }
+
+    List<List<List<_Seg>>> place(List<List<double>> bs) => [
+          for (final l in rows)
+            () {
+              final cells = List.generate(bs.length, (_) => <_Seg>[]);
+              for (final s in l.segs) {
+                cells[bandOf(s, bs)].add(s);
+              }
+              return cells;
+            }()
+        ];
+
+    // Merge neighbouring bands that are one column: only word spaces
+    // between them, or one of them holds a single cell (a header over
+    // numbers aligned differently).
+    var merged = true;
+    while (merged && bands.length > 1) {
+      merged = false;
+      final grid = place(bands);
+      for (var c = 0; c + 1 < bands.length; c++) {
+        final both = grid.where((r) => r[c].isNotEmpty && r[c + 1].isNotEmpty).toList();
+        final countA = grid.where((r) => r[c].isNotEmpty).length;
+        final countB = grid.where((r) => r[c + 1].isNotEmpty).length;
+        final wordSpaced = both.isNotEmpty &&
+            both.every((r) => r[c + 1].first.x0 - r[c].last.x1 <= size * 0.4);
+        final headerOnly = both.isEmpty && (countA <= 1 || countB <= 1);
+        if (wordSpaced || headerOnly) {
+          bands = [
+            ...bands.sublist(0, c),
+            [bands[c][0], math.max(bands[c][1], bands[c + 1][1])],
+            ...bands.sublist(c + 2),
+          ];
+          merged = true;
+          break;
+        }
+      }
+    }
+    if (bands.length < 2 || bands.length > 40) return null;
+
+    final grid = place(bands);
+    if (grid.where((r) => r.where((c) => c.isNotEmpty).length >= 2).length < 2) return null;
+
+    // Every column used by several rows must be aligned (left, right or
+    // centre), allowing one exception such as a header.
+    for (var c = 0; c < bands.length; c++) {
+      final cells = [
+        for (final r in grid)
+          if (r[c].isNotEmpty) (r[c].first.x0, r[c].last.x1)
+      ];
+      if (cells.length < 3) continue;
+      bool aligned(double Function((double, double)) f) {
+        final v = cells.map(f).toList()..sort();
+        final mid = v[v.length ~/ 2];
+        return v.where((x) => (x - mid).abs() > size * 0.35).length <= 1;
+      }
+
+      if (!aligned((e) => e.$1) && !aligned((e) => e.$2) && !aligned((e) => (e.$1 + e.$2) / 2)) {
+        return null;
+      }
+    }
+
+    final text = [
+      for (final r in grid) [for (final c in r) c.map((s) => s.text).join(' ')]
+    ];
+    // Bullets or numbers followed by text are a list, not a table.
+    if (bands.length == 2 && text.every((r) => r[0].isEmpty || _marker.hasMatch(r[0].trim()))) return null;
+
+    final typed = [
+      for (final r in text) [for (final c in r) Cell.auto(c)]
+    ];
+    final header = typed.length > 1 &&
+        typed.first.every((c) => c.number == null) &&
+        typed.skip(1).any((r) => r.any((c) => c.number != null));
+    return TableBlock(typed, headerRow: header);
+  }
+
   List<DocBlock> _paragraphs(List<_Line> lines, double body) {
     final out = <DocBlock>[];
     final para = StringBuffer();
@@ -78,31 +232,25 @@ class PdfReader {
       para.clear();
     }
 
-    final tableRows = <List<Cell>>[];
-    void flushTable() {
-      if (tableRows.isEmpty) return;
-      if (tableRows.length == 1) {
-        out.add(ParagraphBlock.text(tableRows.first.map((c) => c.text).join(' ')));
-      } else {
-        out.add(TableBlock(List.of(tableRows), headerRow: false));
-      }
-      tableRows.clear();
-    }
+    final visible = [
+      for (final l in lines)
+        if (l.text.trim().isNotEmpty && !_pageNumber.hasMatch(l.text.trim())) l
+    ];
+    final tables = _findTables(visible);
 
-    for (final l in lines) {
-      final text = l.text.trimRight();
-      if (text.trim().isEmpty || _pageNumber.hasMatch(text.trim())) continue;
-      if (text.trim().contains('\t')) {
+    for (var i = 0; i < visible.length; i++) {
+      final l = visible[i];
+      final table = tables[i];
+      if (table != null) {
         flush();
-        final gapOk = lastY == null || (lastY - l.y).abs() < l.size * 3;
-        if (!gapOk) flushTable();
-        tableRows.add([for (final c in text.trim().split(RegExp(r'\t+'))) Cell.auto(c.trim())]);
-        lastY = l.y;
-        lastSize = l.size;
+        out.add(table.block);
+        i = table.end - 1;
+        lastY = visible[i].y;
+        lastSize = visible[i].size;
         paraHeading = -1;
         continue;
       }
-      flushTable();
+      final text = l.text.trimRight();
       final level = l.size >= body * 1.6
           ? 1
           : l.size >= body * 1.3
@@ -134,7 +282,6 @@ class PdfReader {
       lastSize = l.size;
     }
     flush();
-    flushTable();
     return out;
   }
 }
@@ -870,11 +1017,23 @@ String? glyphToUnicode(String name) {
 
 // ------------------------------------------------------------- page text
 
+/// A run of text on a line with its horizontal extent.
+class _Seg {
+  _Seg(this.text, this.x0, this.x1);
+  String text;
+  double x0;
+  double x1;
+}
+
 class _Line {
   _Line(this.y, this.size);
   final double y;
   double size;
   final sb = StringBuffer();
+
+  /// Pieces separated by a visible gap (wider than a word space): table
+  /// cells line up as segments.
+  final segs = <_Seg>[];
   String get text => sb.toString();
 }
 
@@ -946,14 +1105,28 @@ class _PageText {
       final size = (fontSize * scale).abs();
       final sb = StringBuffer();
       var advance = 0.0;
+      // Words with their extent, in text space units along the line.
+      final words = <(String, double, double)>[];
+      final word = StringBuffer();
+      var wordStart = 0.0;
       for (final c in codes) {
         final ch = font.char(c);
         sb.write(ch);
-        advance += (font.width(c) / 1000 * fontSize + charSpacing + (ch == ' ' ? wordSpacing : 0)) * hScale;
+        final w = (font.width(c) / 1000 * fontSize + charSpacing + (ch == ' ' ? wordSpacing : 0)) * hScale;
+        if (ch.trim().isEmpty) {
+          if (word.isNotEmpty) words.add((word.toString(), wordStart, advance));
+          word.clear();
+        } else {
+          if (word.isEmpty) wordStart = advance;
+          word.write(ch);
+        }
+        advance += w;
       }
-      _emit(sb.toString(), x, y, size);
+      if (word.isNotEmpty) words.add((word.toString(), wordStart, advance));
       tm = _mul([1, 0, 0, 1, advance, 0], tm);
       final end = _mul(tm, ctm);
+      _emit(sb.toString(), x, y, size,
+          [for (final (t, a, b) in words) _Seg(t, x + m[0] * a, x + m[0] * b)]);
       _lastEndX = end[4];
     }
 
@@ -1061,11 +1234,13 @@ class _PageText {
 
   double? _lastEndX;
 
-  void _emit(String text, double x, double y, double size) {
+  void _emit(String text, double x, double y, double size, List<_Seg> words) {
     if (text.isEmpty) return;
     final last = lines.isEmpty ? null : lines.last;
     if (last == null || (last.y - y).abs() > size * 0.5) {
-      lines.add(_Line(y, size)..sb.write(text));
+      lines.add(_Line(y, size)
+        ..sb.write(text)
+        ..segs.addAll(words));
       return;
     }
     final t = last.text;
@@ -1074,9 +1249,21 @@ class _PageText {
         !t.endsWith(' ') &&
         !text.startsWith(' ') &&
         (gap > size * 0.18 || gap < -size * 2);
-    if (needsSpace) last.sb.write(gap > size * 2.5 ? '\t' : ' ');
+    if (needsSpace) last.sb.write(' ');
     last.sb.write(text);
     if (size > last.size) last.size = size;
+    for (final w in words) {
+      final prev = last.segs.isEmpty ? null : last.segs.last;
+      // Pieces of one word drawn separately (kerning) join up.
+      final g = prev == null ? double.infinity : w.x0 - prev.x1;
+      if (prev != null && g > -size * 0.3 && g < size * 0.1) {
+        prev
+          ..text = '${prev.text}${w.text}'
+          ..x1 = w.x1 > prev.x1 ? w.x1 : prev.x1;
+      } else {
+        last.segs.add(w);
+      }
+    }
   }
 
   static int _indexOf(List<int> d, List<int> pat, int from) {

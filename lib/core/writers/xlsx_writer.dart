@@ -61,7 +61,7 @@ class XlsxWriter {
       s.rows.length > 1 && s.rows.first.isNotEmpty && s.rows.first.every((c) => c.bold || c.isEmpty);
 
   String _sheet(SheetData s, int Function(String) sst, {required bool header}) {
-    final cols = s.rows.fold<int>(0, (m, r) => r.length > m ? r.length : m);
+    final cols = s.rows.fold<int>(0, (m, r) => r.length > m ? r.length : m).clamp(0, 16384);
     // Column widths from content length.
     final widths = List<double>.filled(cols, 8);
     for (final r in s.rows.take(500)) {
@@ -84,11 +84,12 @@ class XlsxWriter {
       sb.write('</cols>');
     }
     sb.write('<sheetData>');
-    for (var r = 0; r < s.rows.length; r++) {
+    // Excel's sheet limits: 1,048,576 rows and 16,384 columns.
+    for (var r = 0; r < s.rows.length && r < 1048576; r++) {
       final row = s.rows[r];
       if (row.every((c) => c.isEmpty)) continue;
       sb.write('<row r="${r + 1}">');
-      for (var c = 0; c < row.length; c++) {
+      for (var c = 0; c < row.length && c < 16384; c++) {
         final cell = row[c];
         if (cell.isEmpty) continue;
         final ref = '${columnName(c)}${r + 1}';
@@ -101,19 +102,23 @@ class XlsxWriter {
         if (cell.number != null && cell.number!.isFinite) {
           sb.write('<c r="$ref"$st><v>${cell.number}</v></c>');
         } else {
-          sb.write('<c r="$ref"$st t="s"><v>${sst(cell.text)}</v></c>');
+          // Excel refuses to open a file with a cell over 32,767 characters.
+          final text = cell.text.length > _maxCellChars ? '${cell.text.substring(0, _maxCellChars - 1)}…' : cell.text;
+          sb.write('<c r="$ref"$st t="s"><v>${sst(text)}</v></c>');
         }
       }
       sb.write('</row>');
     }
     sb.write('</sheetData>');
     if (header && cols > 0 && s.rows.length > 1) {
-      sb.write('<autoFilter ref="A1:${columnName(cols - 1)}${s.rows.length}"/>');
+      sb.write('<autoFilter ref="A1:${columnName(cols - 1)}${s.rows.length.clamp(1, 1048576)}"/>');
     }
     sb.write('</worksheet>');
     return sb.toString();
   }
 }
+
+const _maxCellChars = 32767;
 
 const _styles = '''<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="3"><font><sz val="11"/><name val="Calibri"/><family val="2"/></font><font><b/><sz val="11"/><name val="Calibri"/><family val="2"/></font><font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/><family val="2"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF2F5496"/><bgColor indexed="64"/></patternFill></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="4"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/><xf numFmtId="0" fontId="2" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment wrapText="1" vertical="top"/></xf></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>''';

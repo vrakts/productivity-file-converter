@@ -83,7 +83,9 @@ class JobsController extends ChangeNotifier {
     for (final (name, bytes) in files) {
       DocFormat? source;
       var legacy = false;
-      if (isLegacyExtension(name)) {
+      // A .doc/.xls/.ppt is only legacy binary when it has the OLE
+      // signature; many are really RTF, HTML or text with that extension.
+      if (isLegacyExtension(name) && isOleBytes(bytes)) {
         legacy = true;
         source = legacyFormats[name.substring(name.lastIndexOf('.') + 1).toLowerCase()];
       } else {

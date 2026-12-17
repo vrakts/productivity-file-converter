@@ -105,6 +105,8 @@ String sanitizeSheetName(String name) {
   if (n.startsWith("'")) n = n.substring(1);
   if (n.endsWith("'")) n = n.substring(0, n.length - 1);
   if (n.isEmpty) n = 'Sheet';
+  // Excel reserves the name "History".
+  if (n.toLowerCase() == 'history') n = 'History 1';
   return n.length > 31 ? n.substring(0, 31) : n;
 }
 
@@ -183,12 +185,14 @@ List<SlideData> _splitSlide(String title, List<DocBlock> blocks,
     {String? notes}) {
   final out = <SlideData>[];
   var current = <DocBlock>[];
+  var chars = 0;
   void push() {
     if (current.isNotEmpty) {
       out.add(SlideData(out.isEmpty ? title : '$title (cont.)', current,
           notes: out.isEmpty ? notes : null));
     }
     current = <DocBlock>[];
+    chars = 0;
   }
 
   for (final b in blocks) {
@@ -202,13 +206,68 @@ List<SlideData> _splitSlide(String title, List<DocBlock> blocks,
     } else if (b is PageBreakBlock) {
       continue;
     } else {
-      current.add(b);
-      if (current.length >= _maxBlocksPerSlide) push();
+      for (final piece in _splitLongBlock(b)) {
+        final len = _blockLength(piece);
+        if (current.isNotEmpty && chars + len > _maxCharsPerSlide) push();
+        current.add(piece);
+        chars += len;
+        if (current.length >= _maxBlocksPerSlide) push();
+      }
     }
   }
   push();
   if (out.isEmpty) out.add(SlideData(title, const [], notes: notes));
   return out;
+}
+
+/// About as much text as a slide shows legibly.
+const _maxCharsPerSlide = 900;
+
+int _blockLength(DocBlock b) => switch (b) {
+      HeadingBlock h => h.text.length,
+      ParagraphBlock p => p.text.length,
+      ListItemBlock l => l.text.length,
+      _ => 0,
+    };
+
+/// Splits a paragraph or list item longer than a slide into pieces, at
+/// spaces where possible, keeping the run styles.
+List<DocBlock> _splitLongBlock(DocBlock b) {
+  final runs = switch (b) {
+    ParagraphBlock p => p.runs,
+    ListItemBlock l => l.runs,
+    _ => null,
+  };
+  if (runs == null || runsText(runs).length <= _maxCharsPerSlide) return [b];
+  final pieces = <List<TextRun>>[];
+  var cur = <TextRun>[];
+  var len = 0;
+  for (final r in runs) {
+    var text = r.text;
+    while (text.isNotEmpty) {
+      final room = _maxCharsPerSlide - len;
+      if (text.length <= room) {
+        cur.add(r.copyWith(text: text));
+        len += text.length;
+        break;
+      }
+      var cut = text.lastIndexOf(' ', room);
+      if (cut <= 0) cut = room;
+      if (cut > 0) cur.add(r.copyWith(text: text.substring(0, cut)));
+      text = text.substring(cut).trimLeft();
+      pieces.add(cur);
+      cur = <TextRun>[];
+      len = 0;
+    }
+  }
+  if (cur.isNotEmpty) pieces.add(cur);
+  return [
+    for (final (i, p) in pieces.indexed)
+      if (b is ListItemBlock)
+        i == 0 ? ListItemBlock(p, level: b.level, ordered: b.ordered) : ParagraphBlock(p)
+      else
+        ParagraphBlock(p, align: (b as ParagraphBlock).align)
+  ];
 }
 
 List<SlideData> _chunkTable(String title, TableBlock t) {

@@ -39,7 +39,7 @@ class DocxReader {
         case 'sdt':
           final content = e.child('sdtContent');
           if (content != null) _readContainer(content, out);
-        case 'customXml' || 'ins' || 'smartTag':
+        case 'customXml' || 'ins' || 'smartTag' || 'moveTo':
           _readContainer(e, out);
       }
     }
@@ -88,6 +88,20 @@ class DocxReader {
       }
     }
     if (pageBreakAfter) out.add(const PageBreakBlock());
+
+    // Text boxes and shapes anchored in the paragraph. Word stores each
+    // twice (modern drawing and a VML fallback): only the first is read,
+    // and boxes nested in boxes are read through their parent.
+    for (final box in p.descendantsNamed('txbxContent')) {
+      var keep = true;
+      for (var a = box.parentElement; a != null && a != p; a = a.parentElement) {
+        if (a.local == 'Fallback' || a.local == 'txbxContent') {
+          keep = false;
+          break;
+        }
+      }
+      if (keep) _readContainer(box, out);
+    }
   }
 
   void _collectRuns(XmlElement e, List<TextRun> runs, TextRun style,
@@ -127,7 +141,7 @@ class DocxReader {
                 }
             }
           }
-        case 'hyperlink' || 'ins' || 'smartTag' || 'fldSimple' || 'customXml' ||
+        case 'hyperlink' || 'ins' || 'moveTo' || 'smartTag' || 'fldSimple' || 'customXml' ||
               'sdt' || 'sdtContent':
           _collectRuns(c, runs, style, onPageBreak);
       }

@@ -80,13 +80,26 @@ class ListItemBlock extends DocBlock {
 class Cell {
   const Cell(this.text, {this.number, this.bold = false});
 
+  /// A cell whose text is a plain number also carries it as a number.
+  /// Codes that only look numeric stay text: leading zeros ("007"),
+  /// exponents ("12E3") and more than 15 digits (beyond what spreadsheets
+  /// store exactly).
   factory Cell.auto(String text, {bool bold = false}) {
     final t = text.trim();
-    final n = _numberPattern.hasMatch(t) ? num.tryParse(t) : null;
-    return Cell(text, number: n, bold: bold);
+    return Cell(text, number: looksNumeric(t) ? num.tryParse(t) : null, bold: bold);
   }
 
-  static final _numberPattern = RegExp(r'^-?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?$');
+  static final _numberPattern = RegExp(r'^-?(\d+(\.\d+)?|\.\d+)$');
+
+  static bool looksNumeric(String t) {
+    if (!_numberPattern.hasMatch(t)) return false;
+    final digits = t.replaceAll(RegExp(r'[^0-9]'), '');
+    if (digits.length > 15) return false;
+    final unsigned = t.startsWith('-') ? t.substring(1) : t;
+    // Leading zero before another digit: an identifier, not a quantity.
+    if (unsigned.length > 1 && unsigned[0] == '0' && unsigned[1] != '.') return false;
+    return true;
+  }
 
   final String text;
   final num? number;
@@ -94,6 +107,58 @@ class Cell {
 
   bool get isEmpty => text.isEmpty && number == null;
 }
+
+/// Reads numbers written with thousands separators, deciding per table
+/// between the Greek/European style (1.234,50) and the English one
+/// (1,234.50) from the cells that are unambiguous. Tables read from text
+/// (CSV, PDF, Word, web pages…) go through this; real spreadsheets already
+/// carry typed numbers.
+TableBlock withLocaleNumbers(TableBlock t) {
+  final greek = RegExp(r'^-?(\d{1,3}(\.\d{3})+(,\d+)?|\d+,\d+)$');
+  final english = RegExp(r'^-?\d{1,3}(,\d{3})+(\.\d+)?$');
+  // "1,234" fits both and decides nothing.
+  final ambiguous = RegExp(r'^-?\d{1,3},\d{3}$');
+  var greekVotes = 0;
+  var englishVotes = 0;
+  for (final r in t.rows) {
+    for (final c in r) {
+      final v = c.text.trim();
+      if (ambiguous.hasMatch(v)) continue;
+      if (greek.hasMatch(v) && !RegExp(r'^-?\d+\.\d+$').hasMatch(v)) greekVotes++;
+      if (english.hasMatch(v)) englishVotes++;
+    }
+  }
+  if ((greekVotes == 0) == (englishVotes == 0)) return t;
+  final useGreek = greekVotes > 0;
+  num? parse(String v) {
+    if (v.replaceAll(RegExp(r'[^0-9]'), '').length > 15) return null;
+    if (useGreek && (greek.hasMatch(v) || ambiguous.hasMatch(v))) {
+      return num.tryParse(v.replaceAll('.', '').replaceAll(',', '.'));
+    }
+    if (!useGreek && (english.hasMatch(v) || ambiguous.hasMatch(v))) {
+      return num.tryParse(v.replaceAll(',', ''));
+    }
+    return null;
+  }
+
+  return TableBlock([
+    for (final r in t.rows)
+      [
+        for (final c in r)
+          () {
+            final n = parse(c.text.trim());
+            return n == null ? c : Cell(c.text, number: n, bold: c.bold);
+          }()
+      ]
+  ], headerRow: t.headerRow);
+}
+
+/// Applies [withLocaleNumbers] to every table of a model.
+DocModel withLocaleNumbersIn(DocModel m) => DocModel(title: m.title, sections: [
+      for (final s in m.sections)
+        DocSection(s.kind, [for (final b in s.blocks) b is TableBlock ? withLocaleNumbers(b) : b],
+            name: s.name, notes: s.notes)
+    ]);
 
 class TableBlock extends DocBlock {
   TableBlock(this.rows, {this.headerRow = false});
