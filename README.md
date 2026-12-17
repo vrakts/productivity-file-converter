@@ -43,13 +43,15 @@ Excel, Markdown κ.λπ. Το αναγνωρισμένο κείμενο δομε
 | Πλατφόρμα | OCR |
 | --- | --- |
 | Android, iOS | ενσωματωμένο (Tesseract4Android / SwiftyTesseract) |
-| Linux | βιβλιοθήκη `libtesseract` του συστήματος (`sudo apt install tesseract-ocr`; για build και `libtesseract-dev libleptonica-dev`) |
+| Linux | το πρόγραμμα `tesseract` (`sudo apt install tesseract-ocr`) |
 | macOS | το πρόγραμμα `tesseract` (`brew install tesseract`) |
-| Windows | το πρόγραμμα `tesseract.exe` ([UB Mannheim](https://github.com/UB-Mannheim/tesseract/wiki)), η εφαρμογή το εντοπίζει μόνη της |
+| Windows | το πρόγραμμα `tesseract.exe` ([UB Mannheim](https://github.com/UB-Mannheim/tesseract/wiki)) |
 | Web | Tesseract.js στον browser· την πρώτη φορά κατεβαίνει η μηχανή από CDN |
 
-Σε όλες τις πλατφόρμες χρησιμοποιούνται τα ενσωματωμένα μοντέλα, οπότε
-δεν χρειάζεται να εγκατασταθεί ξεχωριστά το ελληνικό πακέτο.
+Στα desktop η εφαρμογή εντοπίζει μόνη της το πρόγραμμα. Σε όλες τις
+πλατφόρμες χρησιμοποιούνται τα ενσωματωμένα μοντέλα, οπότε δεν χρειάζεται
+να εγκατασταθεί ξεχωριστά το ελληνικό πακέτο. Το πακέτο `tesseract_ocr`
+περιλαμβάνεται διορθωμένο στο `third_party/` (βλ. `VENDORED.md`).
 
 ## Λειτουργίες
 
@@ -83,6 +85,24 @@ Excel, Markdown κ.λπ. Το αναγνωρισμένο κείμενο δομε
 
 Τα PDF που δημιουργούνται ενσωματώνουν τη γραμματοσειρά Liberation Sans
 (SIL OFL), ώστε ελληνικά και κυριλλικά να εμφανίζονται σωστά.
+
+## Λήψη έτοιμων εκτελέσιμων
+
+Κάθε έκδοση βρίσκεται στη σελίδα **Releases** του repo:
+
+| Πλατφόρμα | Αρχείο | Εγκατάσταση |
+| --- | --- | --- |
+| Android | `file-converter-android.apk` | Άνοιγμα του αρχείου στο κινητό (επιτρέψτε την «εγκατάσταση από άγνωστες πηγές») |
+| Windows | `file-converter-windows-x64.zip` | Αποσυμπίεση και εκτέλεση του `file_converter.exe`. Για OCR: εγκατάσταση Tesseract |
+| Linux | `file-converter-linux-x64.tar.gz` | Αποσυμπίεση και εκτέλεση του `bundle/file_converter` (χρειάζεται `sudo apt install libgtk-3-0`· για OCR και `tesseract-ocr`) |
+| macOS | `file-converter-macos.zip` | Αποσυμπίεση· την πρώτη φορά δεξί κλικ → «Άνοιγμα», γιατί η εφαρμογή δεν είναι υπογεγραμμένη. Για OCR: `brew install tesseract` |
+| Web | `file-converter-web.zip` | Ανέβασμα των αρχείων σε οποιονδήποτε στατικό web server |
+
+Τα εκτελέσιμα φτιάχνονται από το GitHub Actions (`.github/workflows/build.yml`):
+σε κάθε push στο `main` και σε κάθε pull request μένουν ως artifacts στη
+σελίδα του run, και όταν ανεβαίνει tag `v*` (π.χ. `v1.0.0`) δημιουργείται
+αυτόματα Release με όλα τα αρχεία. Για iOS χρειάζεται λογαριασμός Apple
+Developer και υπογραφή, οπότε δεν περιλαμβάνεται.
 
 ## Εκτέλεση
 

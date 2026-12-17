@@ -46,7 +46,9 @@ dependencies:
   html: ^0.15.8
   web: ^1.1.2
   printing: ^5.15.1
-  tesseract_ocr: ^0.6.0
+  # Patched copy: see third_party/tesseract_ocr/VENDORED.md.
+  tesseract_ocr:
+    path: third_party/tesseract_ocr
   path_provider: ^2.1.6
   image: ^4.13.1
 
@@ -62,6 +64,7 @@ dev_dependencies:
   # package. See that file for information about deactivating specific lint
   # rules and activating additional ones.
   flutter_lints: ^6.0.0
+  flutter_launcher_icons: ^0.14.4
 
 # For information on the generic Dart part of this file, see the
 # following page: https://dart.dev/tools/pub/pubspec
@@ -106,3 +109,25 @@ flutter:
   #
   # For details regarding fonts from package dependencies,
   # see https://flutter.dev/to/font-from-package
+
+# App icons for every platform: dart run flutter_launcher_icons
+flutter_launcher_icons:
+  image_path: assets/icon/app_icon.png
+  android: true
+  adaptive_icon_background: "#5B66DB"
+  adaptive_icon_foreground: assets/icon/app_icon_foreground.png
+  ios: true
+  remove_alpha_ios: true
+  background_color_ios: "#5B66DB"
+  web:
+    generate: true
+    image_path: assets/icon/app_icon.png
+    background_color: "#F5F7FB"
+    theme_color: "#3557A8"
+  windows:
+    generate: true
+    image_path: assets/icon/app_icon.png
+    icon_size: 256
+  macos:
+    generate: true
+    image_path: assets/icon/app_icon.png

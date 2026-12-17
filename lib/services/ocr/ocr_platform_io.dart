@@ -24,9 +24,11 @@ Future<String?> detectTesseract() async {
       p.join(Platform.environment['ProgramFiles(x86)'] ?? r'C:\Program Files (x86)', 'Tesseract-OCR', 'tesseract.exe'),
       p.join(Platform.environment['LOCALAPPDATA'] ?? '', 'Programs', 'Tesseract-OCR', 'tesseract.exe'),
     ] else ...[
-      '/usr/bin/tesseract',
-      '/usr/local/bin/tesseract',
       '/opt/homebrew/bin/tesseract',
+      '/usr/local/bin/tesseract',
+      '/usr/bin/tesseract',
+      '/opt/local/bin/tesseract',
+      '/snap/bin/tesseract',
     ],
   ];
   for (final c in candidates) {
