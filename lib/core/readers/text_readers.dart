@@ -460,6 +460,7 @@ class _Walker {
 
   TableBlock _table(dom.Element table) {
     final rows = <List<Cell>>[];
+    final rowSpans = <int, int>{};
     var header = false;
     for (final tr in table.querySelectorAll('tr')) {
       // Skip rows of nested tables.
@@ -468,17 +469,30 @@ class _Walker {
         continue;
       }
       final row = <Cell>[];
-      for (final cell in tr.children.where((c) => c.localName == 'td' || c.localName == 'th')) {
-        final runs = _collectInline(cell);
-        final isTh = cell.localName == 'th';
-        if (isTh && rows.isEmpty) header = true;
-        row.add(Cell.auto(runsText(runs),
-            bold: isTh || (runs.isNotEmpty && runs.every((r) => r.bold || r.text.trim().isEmpty))));
-        final span = int.tryParse(cell.attributes['colspan'] ?? '1') ?? 1;
-        for (var i = 1; i < span.clamp(1, 50); i++) {
+      // Columns still covered by a cell with rowspan from a row above.
+      void skipSpanned() {
+        while ((rowSpans[row.length] ?? 0) > 0) {
+          rowSpans[row.length] = rowSpans[row.length]! - 1;
           row.add(const Cell(''));
         }
       }
+
+      for (final cell in tr.children.where((c) => c.localName == 'td' || c.localName == 'th')) {
+        skipSpanned();
+        final runs = _collectInline(cell);
+        final isTh = cell.localName == 'th';
+        if (isTh && rows.isEmpty) header = true;
+        final colSpan = (int.tryParse(cell.attributes['colspan'] ?? '1') ?? 1).clamp(1, 50);
+        final rowSpan = (int.tryParse(cell.attributes['rowspan'] ?? '1') ?? 1).clamp(1, 1000);
+        for (var i = 0; i < colSpan; i++) {
+          if (rowSpan > 1) rowSpans[row.length] = rowSpan - 1;
+          row.add(i == 0
+              ? Cell.auto(runsText(runs),
+                  bold: isTh || (runs.isNotEmpty && runs.every((r) => r.bold || r.text.trim().isEmpty)))
+              : const Cell(''));
+        }
+      }
+      skipSpanned();
       rows.add(row);
     }
     return TableBlock(rows, headerRow: header);

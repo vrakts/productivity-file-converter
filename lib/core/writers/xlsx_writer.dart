@@ -23,7 +23,7 @@ class XlsxWriter {
     for (var i = 0; i < sheets.length; i++) {
       final n = i + 1;
       final s = sheets[i];
-      zip.addString('xl/worksheets/sheet$n.xml', _sheet(s, sst, header: _hasHeader(s)));
+      zip.addString('xl/worksheets/sheet$n.xml', _sheet(s, sst, header: s.headerRow));
       sheetEntries.write('<sheet name="${xmlEsc(s.name)}" sheetId="$n" r:id="rId$n"/>');
       wbRels.write(
           '<Relationship Id="rId$n" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet$n.xml"/>');
@@ -57,11 +57,8 @@ class XlsxWriter {
     return zip.build();
   }
 
-  bool _hasHeader(SheetData s) =>
-      s.rows.length > 1 && s.rows.first.isNotEmpty && s.rows.first.every((c) => c.bold || c.isEmpty);
-
-  String _sheet(SheetData s, int Function(String) sst, {required bool header}) {
-    final cols = s.rows.fold<int>(0, (m, r) => r.length > m ? r.length : m);
+  String _sheet(SheetData s, int Function(String) sst, {required int? header}) {
+    final cols = s.rows.fold<int>(0, (m, r) => r.length > m ? r.length : m).clamp(0, 16384);
     // Column widths from content length.
     final widths = List<double>.filled(cols, 8);
     for (final r in s.rows.take(500)) {
@@ -73,8 +70,8 @@ class XlsxWriter {
     }
     final sb = StringBuffer(
         '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">');
-    if (header) {
-      sb.write('<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>');
+    if (header != null) {
+      sb.write('<sheetViews><sheetView workbookViewId="0"><pane ySplit="${header + 1}" topLeftCell="A${header + 2}" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>');
     }
     if (cols > 0) {
       sb.write('<cols>');
@@ -84,15 +81,16 @@ class XlsxWriter {
       sb.write('</cols>');
     }
     sb.write('<sheetData>');
-    for (var r = 0; r < s.rows.length; r++) {
+    // Excel's sheet limits: 1,048,576 rows and 16,384 columns.
+    for (var r = 0; r < s.rows.length && r < 1048576; r++) {
       final row = s.rows[r];
       if (row.every((c) => c.isEmpty)) continue;
       sb.write('<row r="${r + 1}">');
-      for (var c = 0; c < row.length; c++) {
+      for (var c = 0; c < row.length && c < 16384; c++) {
         final cell = row[c];
         if (cell.isEmpty) continue;
         final ref = '${columnName(c)}${r + 1}';
-        final style = (header && r == 0)
+        final style = (header == r)
             ? 2
             : cell.bold
                 ? 1
@@ -101,18 +99,32 @@ class XlsxWriter {
         if (cell.number != null && cell.number!.isFinite) {
           sb.write('<c r="$ref"$st><v>${cell.number}</v></c>');
         } else {
-          sb.write('<c r="$ref"$st t="s"><v>${sst(cell.text)}</v></c>');
+          // Excel refuses to open a file with a cell over 32,767 characters.
+          final text = cell.text.length > _maxCellChars ? '${cell.text.substring(0, _maxCellChars - 1)}…' : cell.text;
+          sb.write('<c r="$ref"$st t="s"><v>${sst(text)}</v></c>');
         }
       }
       sb.write('</row>');
     }
     sb.write('</sheetData>');
-    if (header && cols > 0 && s.rows.length > 1) {
-      sb.write('<autoFilter ref="A1:${columnName(cols - 1)}${s.rows.length}"/>');
+    if (header != null && cols > 0 && s.rows.length > header + 1) {
+      sb.write('<autoFilter ref="A${header + 1}:${columnName(cols - 1)}${_tableEnd(s, header).clamp(1, 1048576)}"/>');
     }
     sb.write('</worksheet>');
     return sb.toString();
   }
+}
+
+const _maxCellChars = 32767;
+
+/// Last row (1-based) of the table that starts at [header]: up to the
+/// first empty row.
+int _tableEnd(SheetData s, int header) {
+  var r = header + 1;
+  while (r < s.rows.length && s.rows[r].any((c) => !c.isEmpty)) {
+    r++;
+  }
+  return r;
 }
 
 const _styles = '''<?xml version="1.0" encoding="UTF-8" standalone="yes"?>

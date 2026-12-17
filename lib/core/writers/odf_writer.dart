@@ -234,8 +234,12 @@ class OdfWriter {
     final sheets = toSheets(model);
     final body = StringBuffer();
     for (final s in sheets) {
-      final t = TableBlock(s.rows,
-          headerRow: s.rows.length > 1 && s.rows.first.isNotEmpty && s.rows.first.every((c) => c.bold || c.isEmpty));
+      final h = s.headerRow;
+      // The header row is shown bold (ceH style) wherever it is.
+      final t = TableBlock([
+        for (final (i, r) in s.rows.indexed)
+          i == h && i > 0 ? [for (final c in r) Cell(c.text, number: c.number, bold: true)] : r
+      ], headerRow: h == 0);
       body.write(_table(t, s.name, spreadsheet: true));
     }
     return '<?xml version="1.0" encoding="UTF-8"?>\n<office:document-content $_nsAll office:version="1.3"><office:automatic-styles>'

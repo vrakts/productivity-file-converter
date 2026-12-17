@@ -71,6 +71,16 @@ void main() {
     expect(out.numChannels <= 3 || out.getPixel(0, 0).r == out.getPixel(0, 0).g, isTrue);
   });
 
+  test('phone photos are turned upright from their EXIF orientation', () {
+    final upright = img.decodePng(fixture())!;
+    // Stored sideways, with the tag that says "rotate 90° to view".
+    final sideways = img.copyRotate(upright, angle: -90);
+    sideways.exif.imageIfd.orientation = 6;
+    final jpg = Uint8List.fromList(img.encodeJpg(sideways));
+    final out = img.decodePng(prepareForOcr(jpg).single)!;
+    expect(out.width > out.height, upright.width > upright.height);
+  });
+
   test('a PDF of images is reported as a scan', () async {
     final doc = pw.Document()..addPage(pw.Page(build: (_) => pw.Image(pw.MemoryImage(fixture()))));
     final pdf = await doc.save();

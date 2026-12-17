@@ -9,7 +9,7 @@ import '../core/image_prep.dart';
 import '../core/ocr_text.dart';
 import '../core/pipeline.dart';
 import '../core/transforms.dart' show mergeModels;
-import '../core/readers/pdf_reader.dart' show ScannedPdfException;
+import '../core/readers/pdf_reader.dart' show PdfPages, PdfReader, assemblePdfPages;
 import '../core/util.dart';
 import 'libreoffice/libreoffice.dart';
 import 'ocr/ocr_service.dart';
@@ -150,14 +150,16 @@ class ConverterService extends ChangeNotifier {
 
     // Images and scanned PDFs: text recognition, then the normal writers.
     if (from == DocFormat.image || from == DocFormat.pdf) {
-      final model = await _readModel(source, name, from, (e) => engine = e);
+      final extra = <String>[];
+      final model = await _readModel(source, name, from, (e) => engine = e, extra.add);
+      notes.addAll(extra.where((n) => !notes.contains(n)));
       final result = await compute(_writeJob, _WriteJob(model, to, options));
       return ConversionOutput(
         bytes: result.bytes,
         fileName: '$title.${result.extension}',
         mime: result.mime,
         engine: engine,
-        notes: [...notes, if (engine.startsWith('OCR') && from == DocFormat.pdf) 'ocr'],
+        notes: [...notes, if (engine.startsWith('OCR') && from == DocFormat.pdf && !notes.contains('ocr')) 'ocr'],
       );
     }
 
@@ -172,7 +174,8 @@ class ConverterService extends ChangeNotifier {
   }
 
   /// Reads a file into the model; images and scanned PDFs go through OCR.
-  Future<DocModel> _readModel(Uint8List bytes, String name, DocFormat from, void Function(String engine) onEngine) async {
+  Future<DocModel> _readModel(Uint8List bytes, String name, DocFormat from, void Function(String engine) onEngine,
+      [void Function(String note)? onNote]) async {
     final title = baseName(name);
     if (from == DocFormat.image) {
       final frames = await compute(prepareForOcr, bytes);
@@ -183,18 +186,49 @@ class ConverterService extends ChangeNotifier {
       onEngine('OCR (Tesseract)');
       return _checkOcr(ocrTextToModel(pages, title));
     }
-    try {
-      return await compute(_readJob, _Job(bytes, name, from, from, const ConvertOptions()));
-    } on ScannedPdfException {
-      // A scan: render each page and recognise its text.
+    if (from != DocFormat.pdf) {
+      return compute(_readJob, _Job(bytes, name, from, from, const ConvertOptions()));
+    }
+
+    // PDF: pages without text are scans; recognise them with OCR.
+    final pdf = await compute(_readPdfPages, bytes);
+    final empty = pdf.emptyPages;
+    if (empty.isEmpty) return assemblePdfPages(pdf.title ?? title, pdf.pages);
+    if (empty.length == pdf.pages.length) {
+      // Only scans: without OCR there is nothing to convert.
       final pages = <String>[];
       for (final png in await _rasterize(bytes, dpi: 300)) {
         final prepared = await compute(prepareForOcr, png);
         pages.add(await ocr.recognize(prepared.first));
       }
       onEngine('OCR (Tesseract)');
-      return _checkOcr(ocrTextToModel(pages, title));
+      return _checkOcr(ocrTextToModel(pages, pdf.title ?? title));
     }
+    // Some text pages and some scanned ones.
+    if (!ocr.available && !(ocr.needsExternalTesseract && await _tesseractFound())) {
+      onNote?.call('ocrSkipped');
+      return assemblePdfPages(pdf.title ?? title, pdf.pages);
+    }
+    try {
+      final rendered = await _rasterize(bytes, dpi: 300, pages: empty);
+      for (final (k, page) in empty.indexed) {
+        if (k >= rendered.length) break;
+        final prepared = await compute(prepareForOcr, rendered[k]);
+        pdf.pages[page] = ocrPageToBlocks(await ocr.recognize(prepared.first));
+      }
+      onEngine('Built-in + OCR (Tesseract)');
+      onNote?.call('ocr');
+    } catch (_) {
+      // The text pages are still worth converting; the note says why the
+      // scanned ones are missing.
+      onNote?.call('ocrSkipped');
+    }
+    return withLocaleNumbersIn(assemblePdfPages(pdf.title ?? title, pdf.pages));
+  }
+
+  Future<bool> _tesseractFound() async {
+    await ocr.detect();
+    return ocr.available;
   }
 
   DocModel _checkOcr(DocModel m) {
@@ -203,13 +237,13 @@ class ConverterService extends ChangeNotifier {
   }
 
   /// Renders every page of a PDF to PNG.
-  Future<List<Uint8List>> _rasterize(Uint8List pdf, {double dpi = 150}) async {
-    final pages = <Uint8List>[];
-    await for (final page in Printing.raster(pdf, dpi: dpi)) {
-      pages.add(await page.toPng());
+  Future<List<Uint8List>> _rasterize(Uint8List pdf, {double dpi = 150, List<int>? pages}) async {
+    final out = <Uint8List>[];
+    await for (final page in Printing.raster(pdf, dpi: dpi, pages: pages)) {
+      out.add(await page.toPng());
     }
-    if (pages.isEmpty) throw Exception('The PDF has no pages to render.');
-    return pages;
+    if (out.isEmpty) throw Exception('The PDF has no pages to render.');
+    return out;
   }
 
   ConversionOutput _imagesOutput(String title, List<Uint8List> pages, String engine, List<String> notes) {
@@ -275,3 +309,5 @@ class _Job {
 Future<WriteResult> _convertJob(_Job j) => convertBytes(j.bytes, j.name, j.from, j.to, j.options);
 
 DocModel _readJob(_Job j) => readDocument(j.bytes, j.from, baseName(j.name));
+
+PdfPages _readPdfPages(Uint8List bytes) => PdfReader().readPages(bytes);

@@ -32,9 +32,19 @@ List<DocBlock> flattenToBlocks(DocModel m) {
 
 /// A sheet: a name and a table.
 class SheetData {
-  SheetData(this.name, this.rows);
+  SheetData(this.name, this.rows, {this.headerHint});
   final String name;
   final List<List<Cell>> rows;
+
+  /// Header row index chosen by the converter; -1 for none.
+  final int? headerHint;
+
+  /// Index of the header row, or null. Without an explicit one, a bold
+  /// first row followed by data is the header.
+  int? get headerRow => headerHint != null
+      ? (headerHint! < 0 || headerHint! >= rows.length ? null : headerHint)
+      :
+      (rows.length > 1 && rows.first.isNotEmpty && rows.first.every((c) => c.bold || c.isEmpty) ? 0 : null);
 }
 
 List<SheetData> toSheets(DocModel m) {
@@ -70,7 +80,8 @@ List<SheetData> toSheets(DocModel m) {
 
   final sheets = <SheetData>[];
   final textRows = <List<Cell>>[];
-  var tableNo = 0;
+  // Tables with their sheet name and how much text came before them.
+  final tables = <(String?, TableBlock, int)>[];
   for (final s in m.sections) {
     if (s.kind == SectionKind.slide && (s.name?.isNotEmpty ?? false)) {
       textRows.add([Cell(s.name!, bold: true)]);
@@ -78,10 +89,7 @@ List<SheetData> toSheets(DocModel m) {
     for (final b in s.blocks) {
       switch (b) {
         case TableBlock t:
-          tableNo++;
-          sheets.add(SheetData(unique(s.kind == SectionKind.sheet && s.name != null
-              ? s.name!
-              : 'Table $tableNo'), t.rows));
+          tables.add((s.kind == SectionKind.sheet ? s.name : null, t, textRows.length));
         case HeadingBlock h:
           textRows.add([Cell(h.text, bold: true)]);
         case ParagraphBlock p:
@@ -92,6 +100,27 @@ List<SheetData> toSheets(DocModel m) {
           break;
       }
     }
+  }
+  // One table with a little text (a title, a note) gives one sheet named
+  // after the document: the text goes above and below the table.
+  if (tables.length == 1 && textRows.isNotEmpty && textRows.length <= 6) {
+    final (name, t, before) = tables.single;
+    final above = textRows.sublist(0, before);
+    final below = textRows.sublist(before);
+    final rows = [
+      ...above,
+      if (above.isNotEmpty) <Cell>[],
+      ...t.rows,
+      if (below.isNotEmpty) <Cell>[],
+      ...below,
+    ];
+    final header = t.headerRow ? above.length + (above.isNotEmpty ? 1 : 0) : null;
+    return [SheetData(unique(name ?? m.title), rows, headerHint: header ?? -1)];
+  }
+  for (final (name, t, _) in tables) {
+    sheets.add(SheetData(
+        unique(name ?? (tables.length == 1 ? m.title : 'Table ${sheets.length + 1}')), t.rows,
+        headerHint: t.headerRow ? 0 : -1));
   }
   // Keep the document's text too, after its tables.
   if (sheets.isEmpty || textRows.isNotEmpty) {
@@ -105,6 +134,8 @@ String sanitizeSheetName(String name) {
   if (n.startsWith("'")) n = n.substring(1);
   if (n.endsWith("'")) n = n.substring(0, n.length - 1);
   if (n.isEmpty) n = 'Sheet';
+  // Excel reserves the name "History".
+  if (n.toLowerCase() == 'history') n = 'History 1';
   return n.length > 31 ? n.substring(0, 31) : n;
 }
 
@@ -183,12 +214,14 @@ List<SlideData> _splitSlide(String title, List<DocBlock> blocks,
     {String? notes}) {
   final out = <SlideData>[];
   var current = <DocBlock>[];
+  var chars = 0;
   void push() {
     if (current.isNotEmpty) {
       out.add(SlideData(out.isEmpty ? title : '$title (cont.)', current,
           notes: out.isEmpty ? notes : null));
     }
     current = <DocBlock>[];
+    chars = 0;
   }
 
   for (final b in blocks) {
@@ -202,13 +235,68 @@ List<SlideData> _splitSlide(String title, List<DocBlock> blocks,
     } else if (b is PageBreakBlock) {
       continue;
     } else {
-      current.add(b);
-      if (current.length >= _maxBlocksPerSlide) push();
+      for (final piece in _splitLongBlock(b)) {
+        final len = _blockLength(piece);
+        if (current.isNotEmpty && chars + len > _maxCharsPerSlide) push();
+        current.add(piece);
+        chars += len;
+        if (current.length >= _maxBlocksPerSlide) push();
+      }
     }
   }
   push();
   if (out.isEmpty) out.add(SlideData(title, const [], notes: notes));
   return out;
+}
+
+/// About as much text as a slide shows legibly.
+const _maxCharsPerSlide = 900;
+
+int _blockLength(DocBlock b) => switch (b) {
+      HeadingBlock h => h.text.length,
+      ParagraphBlock p => p.text.length,
+      ListItemBlock l => l.text.length,
+      _ => 0,
+    };
+
+/// Splits a paragraph or list item longer than a slide into pieces, at
+/// spaces where possible, keeping the run styles.
+List<DocBlock> _splitLongBlock(DocBlock b) {
+  final runs = switch (b) {
+    ParagraphBlock p => p.runs,
+    ListItemBlock l => l.runs,
+    _ => null,
+  };
+  if (runs == null || runsText(runs).length <= _maxCharsPerSlide) return [b];
+  final pieces = <List<TextRun>>[];
+  var cur = <TextRun>[];
+  var len = 0;
+  for (final r in runs) {
+    var text = r.text;
+    while (text.isNotEmpty) {
+      final room = _maxCharsPerSlide - len;
+      if (text.length <= room) {
+        cur.add(r.copyWith(text: text));
+        len += text.length;
+        break;
+      }
+      var cut = text.lastIndexOf(' ', room);
+      if (cut <= 0) cut = room;
+      if (cut > 0) cur.add(r.copyWith(text: text.substring(0, cut)));
+      text = text.substring(cut).trimLeft();
+      pieces.add(cur);
+      cur = <TextRun>[];
+      len = 0;
+    }
+  }
+  if (cur.isNotEmpty) pieces.add(cur);
+  return [
+    for (final (i, p) in pieces.indexed)
+      if (b is ListItemBlock)
+        i == 0 ? ListItemBlock(p, level: b.level, ordered: b.ordered) : ParagraphBlock(p)
+      else
+        ParagraphBlock(p, align: (b as ParagraphBlock).align)
+  ];
 }
 
 List<SlideData> _chunkTable(String title, TableBlock t) {

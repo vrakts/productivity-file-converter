@@ -18,7 +18,7 @@ DocModel ocrTextToModel(List<String> pages, String title) {
     if (i > 0) blocks.add(const PageBreakBlock());
     blocks.addAll(ocrPageToBlocks(pages[i]));
   }
-  return DocModel(title: title, sections: [DocSection(SectionKind.page, blocks)]);
+  return withLocaleNumbersIn(DocModel(title: title, sections: [DocSection(SectionKind.page, blocks)]));
 }
 
 List<DocBlock> ocrPageToBlocks(String text) {

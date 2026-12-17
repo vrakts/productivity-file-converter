@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:pdf/pdf.dart';
@@ -33,6 +34,8 @@ class PdfWriter {
   final PdfFontData? fonts;
   final PdfPageSize pageSize;
 
+  PdfPageFormat get _format => pageSize == PdfPageSize.a4 ? PdfPageFormat.a4 : PdfPageFormat.letter;
+
   Future<Uint8List> write(DocModel model) async {
     final theme = fonts == null
         ? pw.ThemeData.withFont()
@@ -43,7 +46,7 @@ class PdfWriter {
             boldItalic: pw.Font.ttf(fonts!.boldItalic),
           );
     final doc = pw.Document(title: model.title, creator: 'File Converter', theme: theme);
-    final format = pageSize == PdfPageSize.a4 ? PdfPageFormat.a4 : PdfPageFormat.letter;
+    final format = _format;
 
     if (isSlideModel(model)) {
       for (final s in toSlides(model)) {
@@ -52,16 +55,19 @@ class PdfWriter {
     } else if (isSheetModel(model)) {
       for (final s in toSheets(model)) {
         final cols = s.rows.fold<int>(0, (m, r) => r.length > m ? r.length : m);
-        final t = TableBlock(s.rows,
-            headerRow: s.rows.length > 1 && s.rows.first.every((c) => c.bold || c.isEmpty));
+        final t = TableBlock(s.rows, headerRow: s.headerRow == 0);
+        final page = cols > 5 ? format.landscape : format;
         doc.addPage(pw.MultiPage(
-          pageFormat: cols > 5 ? format.landscape : format,
+          pageFormat: page,
           margin: const pw.EdgeInsets.all(36),
           maxPages: 5000,
           footer: _footer,
           build: (_) => [
             _heading(HeadingBlock.text(2, s.name)),
-            if (s.rows.isNotEmpty) _table(t, compact: cols > 8) else pw.Text(''),
+            if (s.rows.isNotEmpty)
+              _table(t, compact: cols > 8, width: page.width - 72, rowMaxHeight: (page.height - 72 - 90) * 0.8)
+            else
+              pw.Text(''),
           ],
         ));
       }
@@ -117,7 +123,10 @@ class PdfWriter {
           if (t.rows.isNotEmpty) {
             out.add(pw.Padding(
                 padding: const pw.EdgeInsets.symmetric(vertical: 6),
-                child: _table(t, compact: t.columnCount > 6)));
+                child: _table(t,
+                    compact: t.columnCount > 6,
+                    width: _format.width - 112,
+                    rowMaxHeight: (_format.height - 100 - 90) * 0.8)));
           }
         case PageBreakBlock():
           out.add(pw.NewPage());
@@ -138,6 +147,20 @@ class PdfWriter {
     } else {
       _counters.removeWhere((k, _) => k >= l.level);
       marker = const ['•', '◦', '▪'][l.level % 3];
+    }
+    // A long item may need several pages: only a paragraph can span pages,
+    // so it is drawn as one with the marker in front.
+    if (runsText(l.runs).length > 1200) {
+      return pw.Padding(
+        padding: pw.EdgeInsets.only(left: 14.0 + 16 * l.level, bottom: 3),
+        child: pw.RichText(
+          overflow: pw.TextOverflow.span,
+          text: pw.TextSpan(children: [
+            pw.TextSpan(text: '$marker  ', style: pw.TextStyle(fontSize: size, color: _accent2)),
+            _spans(l.runs, pw.TextStyle(fontSize: size, color: _ink)),
+          ]),
+        ),
+      );
     }
     return pw.Padding(
       padding: pw.EdgeInsets.only(left: 14.0 + 16 * l.level, bottom: 3),
@@ -177,7 +200,9 @@ class PdfWriter {
         ],
       );
 
-  pw.Widget _table(TableBlock t, {bool compact = false}) {
+  /// A table row taller than a page makes the PDF layout loop forever, so
+  /// each cell keeps only the text that fits in [rowMaxHeight] (with "…").
+  pw.Widget _table(TableBlock t, {bool compact = false, required double width, required double rowMaxHeight}) {
     final rows = t.paddedRows;
     final cols = t.columnCount;
     final fontSize = compact ? 7.5 : 9.5;
@@ -189,6 +214,26 @@ class PdfWriter {
         if (len > widths[c]) widths[c] = len.clamp(3, 40);
       }
     }
+    final totalFlex = widths.fold<double>(0, (a, b) => a + b);
+    String fit(String text, int c) {
+      final colWidth = width * widths[c] / totalFlex - 8;
+      final perLine = math.max(1, (colWidth / (fontSize * 0.55)).floor());
+      final maxLines = math.max(1, (rowMaxHeight / (fontSize * 1.4)).floor());
+      var used = 0;
+      final out = <String>[];
+      for (final para in text.split('\n')) {
+        final need = math.max(1, (para.length / perLine).ceil());
+        if (used + need > maxLines) {
+          final room = (maxLines - used) * perLine - 1;
+          out.add('${room > 0 ? para.substring(0, math.min(room, para.length)) : ''}…');
+          return out.join('\n');
+        }
+        out.add(para);
+        used += need;
+      }
+      return text;
+    }
+
     return pw.Table(
       border: pw.TableBorder.all(color: _border, width: 0.5),
       columnWidths: {for (var c = 0; c < cols; c++) c: pw.FlexColumnWidth(widths[c])},
@@ -198,10 +243,10 @@ class PdfWriter {
             repeat: t.headerRow && r == 0,
             decoration: t.headerRow && r == 0 ? const pw.BoxDecoration(color: _headerFill) : null,
             children: [
-              for (final cell in rows[r])
+              for (final (c, cell) in rows[r].indexed)
                 pw.Padding(
                   padding: const pw.EdgeInsets.symmetric(horizontal: 4, vertical: 3),
-                  child: pw.Text(cell.text,
+                  child: pw.Text(fit(cell.text, c),
                       textAlign: cell.number != null ? pw.TextAlign.right : pw.TextAlign.left,
                       style: pw.TextStyle(
                           fontSize: fontSize,
@@ -230,26 +275,42 @@ class PdfWriter {
                   textAlign: pw.TextAlign.center,
                   style: pw.TextStyle(fontSize: 34, fontWeight: pw.FontWeight.bold, color: _accent)));
         }
+        // Content that does not fit is scaled down: a page silently drops
+        // anything that overflows it.
         return pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
           pw.Text(s.title, style: pw.TextStyle(fontSize: 24, fontWeight: pw.FontWeight.bold, color: _accent)),
           pw.Container(height: 2, width: 60, color: _accent2, margin: const pw.EdgeInsets.only(top: 6, bottom: 14)),
-          for (final b in text)
-            switch (b) {
-              ListItemBlock l => _listItem(l, 15),
-              ParagraphBlock p => pw.Padding(
-                  padding: const pw.EdgeInsets.only(bottom: 6),
-                  child: pw.RichText(
-                      textAlign: p.align == ParaAlign.center ? pw.TextAlign.center : pw.TextAlign.left,
-                      text: _spans(p.runs, const pw.TextStyle(fontSize: 15, color: _ink)))),
-              HeadingBlock h => pw.Padding(
-                  padding: const pw.EdgeInsets.only(bottom: 6, top: 4),
-                  child: pw.RichText(
-                      text: _spans(h.runs, pw.TextStyle(fontSize: 16, fontWeight: pw.FontWeight.bold, color: _accent2)))),
-              _ => pw.SizedBox(),
-            },
-          if (table != null) pw.SizedBox(height: 6),
-          if (table != null) _table(table, compact: table.columnCount > 6),
-          pw.Spacer(),
+          pw.Expanded(
+            child: pw.FittedBox(
+              fit: pw.BoxFit.scaleDown,
+              alignment: pw.Alignment.topLeft,
+              child: pw.SizedBox(
+                width: format.width - 80,
+                child: pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
+                  for (final b in text)
+                    switch (b) {
+                      ListItemBlock l => _listItem(l, 15),
+                      ParagraphBlock p => pw.Padding(
+                          padding: const pw.EdgeInsets.only(bottom: 6),
+                          child: pw.RichText(
+                              textAlign: p.align == ParaAlign.center ? pw.TextAlign.center : pw.TextAlign.left,
+                              text: _spans(p.runs, const pw.TextStyle(fontSize: 15, color: _ink)))),
+                      HeadingBlock h => pw.Padding(
+                          padding: const pw.EdgeInsets.only(bottom: 6, top: 4),
+                          child: pw.RichText(
+                              text: _spans(h.runs, pw.TextStyle(fontSize: 16, fontWeight: pw.FontWeight.bold, color: _accent2)))),
+                      _ => pw.SizedBox(),
+                    },
+                  if (table != null) pw.SizedBox(height: 6),
+                  if (table != null)
+                    _table(table,
+                        compact: table.columnCount > 6,
+                        width: format.width - 80,
+                        rowMaxHeight: (format.height - 140) / math.max(1, table.rows.length)),
+                ]),
+              ),
+            ),
+          ),
           if (s.notes != null)
             pw.Text(s.notes!, style: pw.TextStyle(fontSize: 9, color: _muted, fontStyle: pw.FontStyle.italic)),
         ]);

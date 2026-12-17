@@ -45,6 +45,17 @@ void main() {
     expect(readDocument(out.bytes, DocFormat.txt, 's').plainText, contains('Πωλήσεων'));
   });
 
+  testWidgets('a PDF with text pages and scanned pages keeps both', (tester) async {
+    final doc = pw.Document()
+      ..addPage(pw.Page(build: (_) => pw.Text('Typed page with text')))
+      ..addPage(pw.Page(build: (_) => pw.Image(pw.MemoryImage(scan))));
+    final out = await converter.convert(bytes: await doc.save(), name: 'mixed.pdf', from: DocFormat.pdf, to: DocFormat.txt);
+    final text = readDocument(out.bytes, DocFormat.txt, 'm').plainText;
+    expect(text, contains('Typed page with text'));
+    expect(text, contains('Πωλήσεων'));
+    expect(out.notes, contains('ocr'));
+  });
+
   testWidgets('document to images', (tester) async {
     final md = Uint8List.fromList('# Title\n\nText\n\n***\n\nSecond page'.codeUnits);
     final out = await converter.convert(bytes: md, name: 'doc.md', from: DocFormat.md, to: DocFormat.image);

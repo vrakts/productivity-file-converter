@@ -4,6 +4,7 @@
 /// command line tool.
 library;
 
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'doc_model.dart';
@@ -67,13 +68,31 @@ DocFormat? sniffFormat(Uint8List bytes, String fileName) {
       if (pkg.has('ppt/presentation.xml')) return DocFormat.pptx;
     } catch (_) {}
   }
-  if (bytes.length >= 8 &&
-      bytes[0] == 0xD0 && bytes[1] == 0xCF && bytes[2] == 0x11 && bytes[3] == 0xE0) {
+  if (isOleBytes(bytes)) {
     // Legacy binary .doc/.xls/.ppt: only LibreOffice can read these.
     return null;
   }
+  if (byExt == null || isLegacyExtension(fileName)) {
+    // Web pages saved as .xls/.doc (common report exports) and
+    // tab separated text saved as .xls.
+    final head = latin1.decode(bytes.sublist(0, bytes.length.clamp(0, 2048)), allowInvalid: true)
+        .toLowerCase()
+        .trimLeft();
+    final bare = head.startsWith('\u00ef\u00bb\u00bf') ? head.substring(3) : head;
+    if (bare.startsWith('<!doctype html') || bare.contains('<html') || bare.startsWith('<table')) {
+      return DocFormat.html;
+    }
+    if (fileName.toLowerCase().endsWith('.xls') && !bytes.take(2048).any((b) => b == 0) &&
+        (bare.contains('\t') || bare.contains(';') || bare.contains(','))) {
+      return DocFormat.csv;
+    }
+  }
   return byExt;
 }
+
+/// The OLE compound file signature of old .doc/.xls/.ppt files.
+bool isOleBytes(Uint8List b) =>
+    b.length >= 8 && b[0] == 0xD0 && b[1] == 0xCF && b[2] == 0x11 && b[3] == 0xE0;
 
 /// Legacy binary Office formats (.doc, .xls, .ppt) that only the
 /// LibreOffice engine can open. Maps the extension to the modern format.
@@ -106,6 +125,12 @@ class NeedsOcrException extends ConversionException {
 
 DocModel readDocument(Uint8List bytes, DocFormat format, String title, {String? csvDelimiter}) {
   if (bytes.isEmpty) throw ConversionException('The file is empty.');
+  final model = _read(bytes, format, title, csvDelimiter);
+  // Spreadsheets carry typed numbers; tables from text need parsing.
+  return format == DocFormat.xlsx || format == DocFormat.ods ? model : withLocaleNumbersIn(model);
+}
+
+DocModel _read(Uint8List bytes, DocFormat format, String title, String? csvDelimiter) {
   return switch (format) {
     DocFormat.docx => DocxReader().read(bytes, title),
     DocFormat.xlsx => XlsxReader().read(bytes, title),
