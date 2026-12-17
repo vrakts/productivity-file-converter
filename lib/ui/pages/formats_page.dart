@@ -46,6 +46,8 @@ class FormatsPage extends StatelessWidget {
               const SizedBox(height: 12),
               _Engine(icon: Icons.precision_manufacturing_outlined, title: s.engineLo, body: s.engineLoDesc),
               const SizedBox(height: 12),
+              _Engine(icon: Icons.document_scanner_outlined, title: s.ocrTitle, body: s.ocrNote),
+              const SizedBox(height: 12),
               Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Icon(Icons.info_outline, size: 18, color: scheme.outline),
                 const SizedBox(width: 8),

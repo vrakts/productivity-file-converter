@@ -5,6 +5,7 @@ import 'app/jobs.dart';
 import 'app/scope.dart';
 import 'app/settings.dart';
 import 'services/converter_service.dart';
+import 'services/ocr/ocr_service.dart';
 import 'ui/shell.dart';
 import 'ui/theme.dart';
 
@@ -13,7 +14,7 @@ Future<void> main() async {
   final settings = SettingsController();
   await settings.load();
   final history = HistoryController()..load();
-  final converter = ConverterService(settings)..init();
+  final converter = ConverterService(settings, OcrService())..init();
   final jobs = JobsController(converter, history, settings);
   runApp(FileConverterApp(settings: settings, history: history, converter: converter, jobs: jobs));
 }

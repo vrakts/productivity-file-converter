@@ -50,7 +50,7 @@ DocFormat defaultTarget(DocFormat source) => switch (source) {
       DocFormat.ods || DocFormat.csv => DocFormat.xlsx,
       DocFormat.odp => DocFormat.pptx,
       DocFormat.odt => DocFormat.docx,
-      DocFormat.md || DocFormat.txt || DocFormat.html => DocFormat.docx,
+      DocFormat.md || DocFormat.txt || DocFormat.html || DocFormat.image => DocFormat.docx,
       _ => DocFormat.pdf,
     };
 

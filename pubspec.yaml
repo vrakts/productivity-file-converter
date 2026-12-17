@@ -45,9 +45,15 @@ dependencies:
   share_plus: ^13.3.1
   html: ^0.15.8
   web: ^1.1.2
+  printing: ^5.15.1
+  tesseract_ocr: ^0.6.0
+  path_provider: ^2.1.6
+  image: ^4.13.1
 
 dev_dependencies:
   flutter_test:
+    sdk: flutter
+  integration_test:
     sdk: flutter
 
   # The "flutter_lints" package below contains a set of recommended lints to
@@ -70,6 +76,10 @@ flutter:
 
   assets:
     - assets/fonts/
+    - assets/tessdata_config.json
+    - assets/tessdata/ell.traineddata
+    - assets/tessdata/eng.traineddata
+    - integration_test/scan_sample.png
 
   # An image asset can refer to one or more resolution-specific "variants", see
   # https://flutter.dev/to/resolution-aware-images

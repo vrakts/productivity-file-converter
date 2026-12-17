@@ -4,6 +4,8 @@
 
 list(APPEND FLUTTER_PLUGIN_LIST
   desktop_drop
+  printing
+  tesseract_ocr
   url_launcher_linux
 )
 

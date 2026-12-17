@@ -38,7 +38,7 @@ class _SettingsPageState extends State<SettingsPage> {
     final scheme = Theme.of(context).colorScheme;
 
     return ListenableBuilder(
-      listenable: Listenable.merge([settings, converter]),
+      listenable: Listenable.merge([settings, converter, converter.ocr]),
       builder: (context, _) => PageFrame(
         title: s.navSettings,
         children: [
@@ -92,6 +92,19 @@ class _SettingsPageState extends State<SettingsPage> {
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
               child: _LibreOfficeStatus(controller: _loPath),
+            ),
+            ListTile(
+              leading: const Icon(Icons.document_scanner_outlined),
+              title: Text(s.ocrTitle),
+              subtitle: Text(!converter.ocr.needsExternalTesseract
+                  ? s.ocrReady
+                  : converter.ocr.cliExecutable != null
+                      ? s.tesseractFound(converter.ocr.cliExecutable!)
+                      : s.tesseractNotFound),
+              trailing: converter.ocr.needsExternalTesseract
+                  ? FilledButton.tonal(
+                      onPressed: converter.ocr.detecting ? null : converter.ocr.detect, child: Text(s.detect))
+                  : Icon(Icons.check_circle_outline, color: scheme.primary),
             ),
             _Row(
               icon: Icons.description_outlined,

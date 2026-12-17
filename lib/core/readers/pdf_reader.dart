@@ -42,8 +42,7 @@ class PdfReader {
       blocks.addAll(_paragraphs(lines, body));
     }
     if (blocks.every((b) => b is PageBreakBlock)) {
-      throw ConversionException(
-          'This PDF contains no extractable text (it is probably a scanned image).');
+      throw ScannedPdfException();
     }
     return DocModel(title: pdf.title ?? title, sections: [DocSection(SectionKind.page, blocks)]);
   }
@@ -138,6 +137,12 @@ class PdfReader {
     flushTable();
     return out;
   }
+}
+
+/// The PDF has pages but no text layer (a scan): it needs OCR.
+class ScannedPdfException extends ConversionException {
+  ScannedPdfException()
+      : super('This PDF contains no extractable text (it is probably a scanned image).');
 }
 
 // ----------------------------------------------------------------- objects

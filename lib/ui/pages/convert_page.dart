@@ -28,6 +28,9 @@ class ConvertPage extends StatelessWidget {
     (DocFormat.csv, DocFormat.xlsx),
     (DocFormat.odt, DocFormat.docx),
     (DocFormat.docx, DocFormat.odt),
+    (DocFormat.image, DocFormat.docx),
+    (DocFormat.image, DocFormat.txt),
+    (DocFormat.pdf, DocFormat.image),
     (DocFormat.md, DocFormat.docx),
     (DocFormat.docx, DocFormat.pptx),
   ];
@@ -456,7 +459,8 @@ class _JobTile extends StatelessWidget {
           style: small?.copyWith(color: scheme.onSurfaceVariant),
         );
       case JobStatus.converting:
-        return Text('${formatBytes(job.size)} · ${s.converting}', style: small?.copyWith(color: scheme.primary));
+        return Text('${formatBytes(job.size)} · ${job.source == DocFormat.image ? s.recognizing : s.converting}',
+            style: small?.copyWith(color: scheme.primary));
       case JobStatus.failed:
         return Text(s.errorPrefix(job.error ?? ''),
             maxLines: 2, overflow: TextOverflow.ellipsis, style: small?.copyWith(color: scheme.error));

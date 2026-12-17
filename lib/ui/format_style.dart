@@ -17,6 +17,7 @@ extension FormatStyle on DocFormat {
         DocFormat.html => const Color(0xFFE44D26),
         DocFormat.md => const Color(0xFF455A64),
         DocFormat.txt => const Color(0xFF78909C),
+        DocFormat.image => const Color(0xFF8E24AA),
       };
 
   IconData get icon => switch (category) {
@@ -25,6 +26,7 @@ extension FormatStyle on DocFormat {
         FormatCategory.presentation => Icons.slideshow_outlined,
         FormatCategory.pdf => Icons.picture_as_pdf_outlined,
         FormatCategory.text => this == DocFormat.html ? Icons.code : Icons.notes,
+        FormatCategory.image => Icons.image_outlined,
       };
 }
 
@@ -34,6 +36,7 @@ IconData categoryIcon(FormatCategory c) => switch (c) {
       FormatCategory.presentation => Icons.slideshow_outlined,
       FormatCategory.pdf => Icons.picture_as_pdf_outlined,
       FormatCategory.text => Icons.code,
+      FormatCategory.image => Icons.image_outlined,
     };
 
 /// A small coloured tile showing a file extension.

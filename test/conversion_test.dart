@@ -48,7 +48,7 @@ void main() {
 
   group('every format round-trips through every other format', () {
     // Converts markdown to [via], reads it back, and checks the key text.
-    for (final via in DocFormat.values.where((f) => f != DocFormat.md)) {
+    for (final via in DocFormat.values.where((f) => f != DocFormat.md && f != DocFormat.image)) {
       test('md -> ${via.extension} -> text', () async {
         final first = await convertBytes(md(), 'report.md', DocFormat.md, via, options);
         expect(first.bytes, isNotEmpty);
@@ -67,10 +67,12 @@ void main() {
   });
 
   test('every source format can be written to every target', () async {
-    for (final from in DocFormat.values) {
+    // Images need OCR and page rendering from the app: see ocr_test.dart.
+    final formats = DocFormat.values.where((f) => f != DocFormat.image);
+    for (final from in formats) {
       final source = await convertBytes(md(), 'report.md', DocFormat.md, from, options);
       final src = from == DocFormat.md ? md() : source.bytes;
-      for (final to in from.targets) {
+      for (final to in from.targets.where(formats.contains)) {
         final out = await convertBytes(src, 'report.${from.extension}', from, to, options);
         expect(out.bytes, isNotEmpty, reason: '${from.extension} -> ${to.extension}');
       }

@@ -1,7 +1,7 @@
 /// Supported file formats and their metadata.
 library;
 
-enum FormatCategory { document, spreadsheet, presentation, pdf, text }
+enum FormatCategory { document, spreadsheet, presentation, pdf, text, image }
 
 enum DocFormat {
   docx('docx', 'Word', 'Microsoft Word', FormatCategory.document,
@@ -25,7 +25,11 @@ enum DocFormat {
       'application/pdf'),
   html('html', 'HTML', 'Web Page', FormatCategory.text, 'text/html'),
   md('md', 'Markdown', 'Markdown', FormatCategory.text, 'text/markdown'),
-  txt('txt', 'Text', 'Plain Text', FormatCategory.text, 'text/plain');
+  txt('txt', 'Text', 'Plain Text', FormatCategory.text, 'text/plain'),
+
+  /// Images are read with OCR (text recognition) and written as one PNG
+  /// per page.
+  image('png', 'Image', 'Image (PNG, JPG, TIFF…)', FormatCategory.image, 'image/png');
 
   const DocFormat(
       this.extension, this.label, this.description, this.category, this.mime);
@@ -42,6 +46,7 @@ enum DocFormat {
         DocFormat.md => const ['md', 'markdown'],
         DocFormat.txt => const ['txt', 'text', 'log'],
         DocFormat.csv => const ['csv', 'tsv'],
+        DocFormat.image => const ['png', 'jpg', 'jpeg', 'tif', 'tiff', 'bmp', 'webp', 'gif'],
         _ => [extension],
       };
 

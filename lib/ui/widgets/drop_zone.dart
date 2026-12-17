@@ -85,7 +85,7 @@ class _DropZoneState extends State<DropZone> {
               spacing: 6,
               runSpacing: 6,
               children: [
-                for (final e in const ['DOCX', 'XLSX', 'PPTX', 'PDF', 'ODT', 'ODS', 'ODP', 'RTF', 'CSV', 'HTML', 'MD', 'TXT'])
+                for (final e in const ['DOCX', 'XLSX', 'PPTX', 'PDF', 'ODT', 'ODS', 'ODP', 'RTF', 'CSV', 'HTML', 'MD', 'TXT', 'PNG', 'JPG'])
                   Container(
                     padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                     decoration: BoxDecoration(

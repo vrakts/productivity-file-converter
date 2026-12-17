@@ -69,6 +69,10 @@ class S {
             'Το περιεχόμενο προσαρμόζεται στη νέα μορφή (σελίδες ↔ φύλλα ↔ διαφάνειες).'),
         'csvValuesOnly' => _t('CSV keeps values only (no formatting). Several sheets are saved as a ZIP.',
             'Το CSV κρατά μόνο τιμές (χωρίς μορφοποίηση). Πολλά φύλλα αποθηκεύονται ως ZIP.'),
+        'ocr' => _t('Text recognised with OCR (Greek and English): check names and numbers.',
+            'Το κείμενο αναγνωρίστηκε με OCR (ελληνικά και αγγλικά): ελέγξτε ονόματα και αριθμούς.'),
+        'imageOutput' => _t('One PNG per page; several pages are saved as a ZIP.',
+            'Ένα PNG ανά σελίδα· πολλές σελίδες αποθηκεύονται ως ZIP.'),
         'builtinFidelity' => _t('Built-in engine: text, headings, lists, tables and basic styles are kept; images are not.',
             'Ενσωματωμένη μηχανή: διατηρούνται κείμενο, επικεφαλίδες, λίστες, πίνακες και βασική μορφοποίηση· όχι εικόνες.'),
         _ => key,
@@ -106,6 +110,16 @@ class S {
       'Every format can be converted into every other one. Content is adapted when the shape changes: a document becomes slides split at headings, tables become sheets, sheets become tables.',
       'Κάθε μορφή μετατρέπεται σε οποιαδήποτε άλλη. Όταν αλλάζει το είδος, το περιεχόμενο προσαρμόζεται: ένα έγγραφο γίνεται διαφάνειες ανά επικεφαλίδα, οι πίνακες γίνονται φύλλα και τα φύλλα πίνακες.');
   String get openFormat => _t('Open format', 'Ανοιχτή μορφή');
+  String get ocrNote => _t(
+      'Images and scanned PDFs are read with Tesseract OCR, in Greek and English. Documents can also be saved as images (one PNG per page).',
+      'Οι εικόνες και τα σκαναρισμένα PDF διαβάζονται με Tesseract OCR, σε ελληνικά και αγγλικά. Τα έγγραφα μπορούν επίσης να αποθηκευτούν ως εικόνες (ένα PNG ανά σελίδα).');
+  String get ocrTitle => _t('Text recognition (OCR)', 'Αναγνώριση κειμένου (OCR)');
+  String get ocrReady => _t('Ready: Greek and English models are built in.', 'Έτοιμο: τα μοντέλα ελληνικών και αγγλικών είναι ενσωματωμένα.');
+  String tesseractFound(String path) => _t('Tesseract found: $path', 'Βρέθηκε Tesseract: $path');
+  String get tesseractNotFound => _t(
+      'Tesseract not found. Install it from github.com/UB-Mannheim/tesseract/wiki to read images.',
+      'Δεν βρέθηκε Tesseract. Εγκαταστήστε το από το github.com/UB-Mannheim/tesseract/wiki για να διαβάζονται εικόνες.');
+  String get recognizing => _t('Recognising text…', 'Αναγνώριση κειμένου…');
   String get legacyNote => _t(
       'Legacy .doc, .xls and .ppt files can be opened when LibreOffice is installed (desktop).',
       'Τα παλιά .doc, .xls και .ppt ανοίγουν όταν είναι εγκατεστημένο το LibreOffice (desktop).');
@@ -115,6 +129,7 @@ class S {
         FormatCategory.presentation => _t('Presentations', 'Παρουσιάσεις'),
         FormatCategory.pdf => 'PDF',
         FormatCategory.text => _t('Web & text', 'Web & κείμενο'),
+        FormatCategory.image => _t('Images (text recognition)', 'Εικόνες (αναγνώριση κειμένου)'),
       };
   String get enginesTitle => _t('Conversion engines', 'Μηχανές μετατροπής');
   String get engineBuiltinDesc => _t(

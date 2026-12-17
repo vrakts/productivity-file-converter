@@ -7,6 +7,7 @@ import 'package:file_converter/app/settings.dart';
 import 'package:file_converter/core/formats.dart';
 import 'package:file_converter/main.dart';
 import 'package:file_converter/services/converter_service.dart';
+import 'package:file_converter/services/ocr/ocr_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -17,7 +18,7 @@ Future<FileConverterApp> buildApp({String language = 'en'}) async {
   await settings.load();
   final history = HistoryController();
   await history.load();
-  final converter = ConverterService(settings);
+  final converter = ConverterService(settings, OcrService());
   final jobs = JobsController(converter, history, settings);
   return FileConverterApp(settings: settings, history: history, converter: converter, jobs: jobs);
 }
@@ -42,10 +43,10 @@ void main() {
     await tester.pumpWidget(app);
     final rejected = app.jobs.addFiles([
       ('notes.md', Uint8List.fromList(utf8.encode('# Hi\n\ntext'))),
-      ('image.png', Uint8List.fromList([0x89, 0x50, 0x4E, 0x47])),
+      ('setup.exe', Uint8List.fromList([0x4D, 0x5A, 0x90, 0x00])),
     ]);
     await tester.pumpAndSettle();
-    expect(rejected, ['image.png']);
+    expect(rejected, ['setup.exe']);
     expect(find.text('notes.md'), findsOneWidget);
     expect(app.jobs.jobs.single.target, DocFormat.docx);
     expect(find.text('Convert all'), findsOneWidget);

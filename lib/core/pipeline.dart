@@ -45,6 +45,7 @@ class ConvertOptions {
 /// extension. Helps with misnamed files.
 DocFormat? sniffFormat(Uint8List bytes, String fileName) {
   final byExt = DocFormat.fromFileName(fileName);
+  if (isImageBytes(bytes)) return DocFormat.image;
   if (bytes.length >= 4 && bytes[0] == 0x25 && bytes[1] == 0x50 && bytes[2] == 0x44 && bytes[3] == 0x46) {
     return DocFormat.pdf;
   }
@@ -78,6 +79,31 @@ DocFormat? sniffFormat(Uint8List bytes, String fileName) {
 /// LibreOffice engine can open. Maps the extension to the modern format.
 const legacyFormats = {'doc': DocFormat.docx, 'xls': DocFormat.xlsx, 'ppt': DocFormat.pptx};
 
+/// Recognises PNG, JPEG, GIF, BMP, TIFF and WebP by their signature.
+bool isImageBytes(Uint8List b) {
+  bool starts(List<int> sig, [int at = 0]) {
+    if (b.length < at + sig.length) return false;
+    for (var i = 0; i < sig.length; i++) {
+      if (b[at + i] != sig[i]) return false;
+    }
+    return true;
+  }
+
+  return starts(const [0x89, 0x50, 0x4E, 0x47]) || // PNG
+      starts(const [0xFF, 0xD8, 0xFF]) || // JPEG
+      starts(const [0x47, 0x49, 0x46, 0x38]) || // GIF
+      starts(const [0x42, 0x4D]) && b.length > 26 || // BMP
+      starts(const [0x49, 0x49, 0x2A, 0x00]) || // TIFF (little endian)
+      starts(const [0x4D, 0x4D, 0x00, 0x2A]) || // TIFF (big endian)
+      (starts(const [0x52, 0x49, 0x46, 0x46]) && starts(const [0x57, 0x45, 0x42, 0x50], 8)); // WebP
+}
+
+/// Images need text recognition (OCR), which runs outside the pure Dart
+/// pipeline: see the app's OCR service.
+class NeedsOcrException extends ConversionException {
+  NeedsOcrException() : super('Images need text recognition (OCR), which is not available here.');
+}
+
 DocModel readDocument(Uint8List bytes, DocFormat format, String title, {String? csvDelimiter}) {
   if (bytes.isEmpty) throw ConversionException('The file is empty.');
   return switch (format) {
@@ -91,6 +117,7 @@ DocModel readDocument(Uint8List bytes, DocFormat format, String title, {String? 
     DocFormat.html => HtmlReader().read(bytes, title),
     DocFormat.md => MarkdownReader().read(bytes, title),
     DocFormat.txt => TxtReader().read(bytes, title),
+    DocFormat.image => throw NeedsOcrException(),
   };
 }
 
@@ -134,6 +161,9 @@ Future<WriteResult> writeDocument(DocModel model, DocFormat format, ConvertOptio
     DocFormat.html => HtmlWriter().write(model),
     DocFormat.md => MarkdownWriter().write(model),
     DocFormat.txt => TxtWriter().write(model),
+    // Rasterising pages needs a platform renderer: the app writes a PDF and
+    // turns its pages into images.
+    DocFormat.image => throw ConversionException('Image output needs the app (page rendering).'),
   };
   return WriteResult(bytes, format.extension, format.mime);
 }
@@ -158,10 +188,14 @@ Future<WriteResult> mergeBytes(
 List<String> conversionCaveats(DocFormat from, DocFormat to) {
   final notes = <String>[];
   if (from == DocFormat.pdf) notes.add('pdfSource');
+  if (from == DocFormat.image) notes.add('ocr');
+  if (to == DocFormat.image) notes.add('imageOutput');
   if (from.category != to.category &&
       to.category != FormatCategory.pdf &&
       to.category != FormatCategory.text &&
-      from.category != FormatCategory.text) {
+      to.category != FormatCategory.image &&
+      from.category != FormatCategory.text &&
+      from.category != FormatCategory.image) {
     notes.add('shapeChange');
   }
   if (from == DocFormat.csv || to == DocFormat.csv) notes.add('csvValuesOnly');
