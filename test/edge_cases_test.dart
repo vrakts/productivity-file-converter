@@ -104,6 +104,51 @@ void main() {
       expect(table.rows.last.map((c) => c.text), ['C150', 'Item 150', '450']);
     });
 
+    test('a workbook survives Excel -> PDF -> Word -> Excel', () async {
+      final notes = [
+        'Copper solid core for fixed installation; LSZH jacket where reduced smoke/halogen is required.',
+        'Stranded CCA is not a preferred permanent-installation or PoE cable.',
+        'Small safety-net choice, more installation-oriented quality than CCA.',
+      ];
+      final items = DocSection(SectionKind.sheet, [
+        TableBlock([
+          [for (final h in ['Group', 'Manufacturer Code', 'Title / Mini Description', 'Color', 'CAT', 'Notes', 'Product page link', 'Data status']) Cell(h, bold: true)],
+          for (var i = 0; i < 70; i++)
+            [
+              Cell(i.isEven ? 'Bulk CAT6 outdoor' : 'Patch cord CAT5e'),
+              Cell('UPC-${5000 + i}E-SO-LSZH'),
+              Cell('CAT6 UTP LAN cable, stranded, ${i + 1} m, black'),
+              Cell(i % 3 == 0 ? 'Not stated' : 'Grey'),
+              Cell(i.isEven ? 'CAT5e' : 'CAT6A'),
+              Cell(notes[i % 3]),
+              const Cell('https://www.cablexpert.nl/products.aspx?lang=en&sg=242'),
+              Cell(i % 4 == 0 ? 'Category listing' : 'Catalog listing'),
+            ],
+        ], headerRow: true)
+      ], name: '01_Assortment');
+      final guide = DocSection(SectionKind.sheet, [
+        TableBlock([
+          [const Cell('Topic', bold: true), const Cell('Guidance', bold: true)],
+          for (var i = 0; i < 12; i++) [Cell('Topic $i'), Cell('${notes[i % 3]} Check the datasheet.')],
+        ], headerRow: true)
+      ], name: '04_Technical_Guide');
+      final xlsx = await writeDocument(DocModel(title: 'Assortment', sections: [items, guide]), DocFormat.xlsx, options);
+      final pdf = await convertBytes(xlsx.bytes, 'a.xlsx', DocFormat.xlsx, DocFormat.pdf, options);
+      final docx = await convertBytes(pdf.bytes, 'a.pdf', DocFormat.pdf, DocFormat.docx, options);
+      final back = readDocument((await convertBytes(docx.bytes, 'a.docx', DocFormat.docx, DocFormat.xlsx, options)).bytes,
+          DocFormat.xlsx, 'a');
+      expect(back.sections.map((s) => s.name), ['01_Assortment', '04_Technical_Guide']);
+      String norm(String v) => v.split(RegExp(r'\s+')).where((w) => w.isNotEmpty).join(' ');
+      for (final (i, original) in [items, guide].indexed) {
+        final a = (original.blocks.single as TableBlock).rows;
+        final b = (back.sections[i].blocks.single as TableBlock).rows;
+        expect(b.length, a.length, reason: original.name);
+        for (var r = 0; r < a.length; r++) {
+          expect([for (final c in b[r]) norm(c.text)], [for (final c in a[r]) norm(c.text)], reason: '${original.name} row $r');
+        }
+      }
+    }, timeout: const Timeout(Duration(minutes: 2)));
+
     test('lists and justified prose are not mistaken for tables', () async {
       final text = List.filled(40, 'Μια αρκετά μεγάλη πρόταση για να γεμίσει τη γραμμή με κείμενο.').join(' ');
       final md = bytes('# Doc\n\n$text\n\n- one item\n- two items here\n- three\n\n1. first\n2. second\n3. third\n');

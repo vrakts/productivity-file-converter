@@ -205,18 +205,45 @@ class PdfWriter {
   pw.Widget _table(TableBlock t, {bool compact = false, required double width, required double rowMaxHeight}) {
     final rows = t.paddedRows;
     final cols = t.columnCount;
-    final fontSize = compact ? 7.5 : 9.5;
-    // Column widths proportional to content (capped).
-    final widths = List<double>.filled(cols, 3);
-    for (final r in rows.take(200)) {
+    final sample = rows.take(400).toList();
+    // Widths from the content: every column gets at least its longest word
+    // (so words are not cut, as narrow columns used to do: "C" for "CAT5e"),
+    // and the rest of the page goes to the columns with longer text. The
+    // font shrinks before words have to be split.
+    const pad = 8.0;
+    late double fontSize;
+    late List<double> widths;
+    for (final fs in compact ? const [7.5, 7.0, 6.5, 6.0] : const [9.5, 8.5, 7.5, 7.0, 6.5, 6.0]) {
+      final minW = List<double>.filled(cols, 0);
+      final prefW = List<double>.filled(cols, 0);
+      for (final (ri, r) in sample.indexed) {
+        final bold = t.headerRow && ri == 0;
+        for (var c = 0; c < cols; c++) {
+          for (final line in r[c].text.split('\n')) {
+            final lw = _textWidth(line, fs, bold: bold) + pad;
+            if (lw > prefW[c]) prefW[c] = lw;
+            for (final word in line.split(RegExp(r'\s+'))) {
+              final ww = _textWidth(word, fs, bold: bold) + pad + fs * 0.9;
+              if (ww > minW[c]) minW[c] = ww;
+            }
+          }
+        }
+      }
       for (var c = 0; c < cols; c++) {
-        final len = r[c].text.split('\n').fold<int>(0, (m, l) => l.length > m ? l.length : m).toDouble();
-        if (len > widths[c]) widths[c] = len.clamp(3, 40);
+        minW[c] = math.min(math.max(minW[c], pad + fs), width * 0.35);
+        prefW[c] = math.max(math.min(prefW[c], width * 0.45), minW[c]);
+      }
+      fontSize = fs;
+      final need = minW.fold<double>(0, (a, b) => a + b);
+      if (need <= width || fs == 6.0) {
+        if (need > width) _capWidest(minW, width);
+        widths = _distribute(minW, [for (var c = 0; c < cols; c++) math.max(prefW[c], minW[c])], width);
+        break;
       }
     }
-    final totalFlex = widths.fold<double>(0, (a, b) => a + b);
+
     String fit(String text, int c) {
-      final colWidth = width * widths[c] / totalFlex - 8;
+      final colWidth = widths[c] - pad;
       final perLine = math.max(1, (colWidth / (fontSize * 0.55)).floor());
       final maxLines = math.max(1, (rowMaxHeight / (fontSize * 1.4)).floor());
       var used = 0;
@@ -236,7 +263,7 @@ class PdfWriter {
 
     return pw.Table(
       border: pw.TableBorder.all(color: _border, width: 0.5),
-      columnWidths: {for (var c = 0; c < cols; c++) c: pw.FlexColumnWidth(widths[c])},
+      columnWidths: {for (var c = 0; c < cols; c++) c: pw.FixedColumnWidth(widths[c])},
       children: [
         for (var r = 0; r < rows.length; r++)
           pw.TableRow(
@@ -257,6 +284,79 @@ class PdfWriter {
           ),
       ],
     );
+  }
+
+  late final TtfParser? _regularMetrics = fonts == null ? null : TtfParser(fonts!.regular);
+  late final TtfParser? _boldMetrics = fonts == null ? null : TtfParser(fonts!.bold);
+
+  /// Width of [text] from the font's glyph advances (an estimate without
+  /// embedded fonts).
+  double _textWidth(String text, double size, {bool bold = false}) {
+    final ttf = bold ? _boldMetrics : _regularMetrics;
+    if (ttf != null) {
+      var em = 0.0;
+      for (final ch in text.runes) {
+        final glyph = ttf.charToGlyphIndexMap[ch];
+        em += glyph == null ? 0.6 : (ttf.glyphInfoMap[glyph]?.advanceWidth ?? 0.6);
+      }
+      return em * size;
+    }
+    var w = 0.0;
+    for (final ch in text.runes) {
+      final c = String.fromCharCode(ch);
+      w += c == ' '
+          ? 0.28
+          : RegExp(r'[A-ZΑ-ΩMW@%&]').hasMatch(c)
+              ? 0.68
+              : RegExp(r'[0-9]').hasMatch(c)
+                  ? 0.56
+                  : RegExp(r'[iljtfr.,:;!|()\[\]\-]').hasMatch(c)
+                      ? 0.3
+                      : 0.54;
+    }
+    return w * size * (bold ? 1.08 : 1.0);
+  }
+
+  /// Narrows only the widest columns (long URLs, codes) until all fit, so
+  /// ordinary words elsewhere keep whole.
+  static void _capWidest(List<double> minW, double total) {
+    final sorted = [...minW]..sort((a, b) => b.compareTo(a));
+    var cap = sorted.first;
+    for (var k = 1; k <= sorted.length; k++) {
+      final rest = sorted.skip(k).fold<double>(0, (a, b) => a + b);
+      final c = (total - rest) / k;
+      if (k == sorted.length || c >= sorted[k]) {
+        cap = c;
+        break;
+      }
+    }
+    for (var i = 0; i < minW.length; i++) {
+      if (minW[i] > cap) minW[i] = math.max(cap, 12);
+    }
+  }
+
+  /// Column widths summing to [total]: at least [minW], extra space shared
+  /// by how much more each column would like ([prefW]).
+  static List<double> _distribute(List<double> minW, List<double> prefW, double total) {
+    final need = minW.fold<double>(0, (a, b) => a + b);
+    if (need >= total) return [for (final w in minW) w * total / need];
+    var extra = total - need;
+    final out = List.of(minW);
+    final want = [for (var c = 0; c < minW.length; c++) prefW[c] - minW[c]];
+    final wantSum = want.fold<double>(0, (a, b) => a + b);
+    if (wantSum > 0) {
+      final share = math.min(1.0, extra / wantSum);
+      for (var c = 0; c < out.length; c++) {
+        out[c] += want[c] * share;
+      }
+      extra -= wantSum * share;
+    }
+    if (extra > 0) {
+      for (var c = 0; c < out.length; c++) {
+        out[c] += extra * out[c] / (total - extra);
+      }
+    }
+    return out;
   }
 
   pw.Page _slidePage(SlideData s) {

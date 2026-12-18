@@ -82,6 +82,7 @@ List<SheetData> toSheets(DocModel m) {
   final textRows = <List<Cell>>[];
   // Tables with their sheet name and how much text came before them.
   final tables = <(String?, TableBlock, int)>[];
+  (String, List<Cell>)? heading;
   for (final s in m.sections) {
     if (s.kind == SectionKind.slide && (s.name?.isNotEmpty ?? false)) {
       textRows.add([Cell(s.name!, bold: true)]);
@@ -89,9 +90,19 @@ List<SheetData> toSheets(DocModel m) {
     for (final b in s.blocks) {
       switch (b) {
         case TableBlock t:
-          tables.add((s.kind == SectionKind.sheet ? s.name : null, t, textRows.length));
+          // A heading right before a table names its sheet (a spreadsheet
+          // printed to PDF has each sheet's name above its table).
+          String? name = s.kind == SectionKind.sheet ? s.name : null;
+          if (name == null && heading != null && textRows.isNotEmpty && identical(textRows.last, heading.$2)) {
+            name = heading.$1;
+            textRows.removeLast();
+          }
+          heading = null;
+          tables.add((name, t, textRows.length));
         case HeadingBlock h:
-          textRows.add([Cell(h.text, bold: true)]);
+          final row = [Cell(h.text, bold: true)];
+          textRows.add(row);
+          heading = h.text.trim().isEmpty ? null : (h.text.trim(), row);
         case ParagraphBlock p:
           if (p.text.trim().isNotEmpty) textRows.add([Cell.auto(p.text)]);
         case ListItemBlock l:
