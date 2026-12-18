@@ -12,8 +12,12 @@ import 'formats.dart';
 import 'readers/docx_reader.dart';
 import 'readers/odf_reader.dart';
 import 'readers/pdf_reader.dart';
+import 'readers/cfb.dart';
+import 'readers/doc_reader.dart';
+import 'readers/ppt_reader.dart';
 import 'readers/pptx_reader.dart';
 import 'readers/text_readers.dart';
+import 'readers/xls_reader.dart';
 import 'readers/xlsx_reader.dart';
 import 'transforms.dart';
 import 'util.dart';
@@ -69,8 +73,9 @@ DocFormat? sniffFormat(Uint8List bytes, String fileName) {
     } catch (_) {}
   }
   if (isOleBytes(bytes)) {
-    // Legacy binary .doc/.xls/.ppt: only LibreOffice can read these.
-    return null;
+    // Office 97-2003 (.doc/.xls/.ppt): read by the built-in legacy readers
+    // under the modern format's name, or by LibreOffice when installed.
+    return legacyFormatOf(bytes);
   }
   if (byExt == null || isLegacyExtension(fileName)) {
     // Web pages saved as .xls/.doc (common report exports) and
@@ -90,12 +95,23 @@ DocFormat? sniffFormat(Uint8List bytes, String fileName) {
   return byExt;
 }
 
+/// The modern format matching an Office 97-2003 file, from its streams.
+DocFormat? legacyFormatOf(Uint8List bytes) {
+  try {
+    final names = CompoundFile(bytes).streamNames.map((n) => n.toLowerCase()).toSet();
+    if (names.contains('powerpoint document')) return DocFormat.pptx;
+    if (names.contains('worddocument')) return DocFormat.docx;
+    if (names.contains('workbook') || names.contains('book')) return DocFormat.xlsx;
+  } catch (_) {}
+  return null;
+}
+
 /// The OLE compound file signature of old .doc/.xls/.ppt files.
 bool isOleBytes(Uint8List b) =>
     b.length >= 8 && b[0] == 0xD0 && b[1] == 0xCF && b[2] == 0x11 && b[3] == 0xE0;
 
-/// Legacy binary Office formats (.doc, .xls, .ppt) that only the
-/// LibreOffice engine can open. Maps the extension to the modern format.
+/// Legacy binary Office formats (.doc, .xls, .ppt), read by the built-in
+/// legacy readers or LibreOffice. Maps the extension to the modern format.
 const legacyFormats = {'doc': DocFormat.docx, 'xls': DocFormat.xlsx, 'ppt': DocFormat.pptx};
 
 /// Recognises PNG, JPEG, GIF, BMP, TIFF and WebP by their signature.
@@ -132,9 +148,9 @@ DocModel readDocument(Uint8List bytes, DocFormat format, String title, {String? 
 
 DocModel _read(Uint8List bytes, DocFormat format, String title, String? csvDelimiter) {
   return switch (format) {
-    DocFormat.docx => DocxReader().read(bytes, title),
-    DocFormat.xlsx => XlsxReader().read(bytes, title),
-    DocFormat.pptx => PptxReader().read(bytes, title),
+    DocFormat.docx => isOleBytes(bytes) ? DocReader().read(bytes, title) : DocxReader().read(bytes, title),
+    DocFormat.xlsx => isOleBytes(bytes) ? XlsReader().read(bytes, title) : XlsxReader().read(bytes, title),
+    DocFormat.pptx => isOleBytes(bytes) ? PptReader().read(bytes, title) : PptxReader().read(bytes, title),
     DocFormat.odt || DocFormat.ods || DocFormat.odp => OdfReader().read(bytes, title),
     DocFormat.pdf => PdfReader().read(bytes, title),
     DocFormat.rtf => RtfReader().read(bytes, title),

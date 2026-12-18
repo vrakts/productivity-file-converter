@@ -83,11 +83,12 @@ class JobsController extends ChangeNotifier {
     for (final (name, bytes) in files) {
       DocFormat? source;
       var legacy = false;
-      // A .doc/.xls/.ppt is only legacy binary when it has the OLE
-      // signature; many are really RTF, HTML or text with that extension.
-      if (isLegacyExtension(name) && isOleBytes(bytes)) {
-        legacy = true;
-        source = legacyFormats[name.substring(name.lastIndexOf('.') + 1).toLowerCase()];
+      // Office 97-2003 files are OLE compound files; many .doc/.xls/.ppt
+      // are really RTF, HTML or text with that extension.
+      if (isOleBytes(bytes)) {
+        source = legacyFormatOf(bytes) ??
+            (isLegacyExtension(name) ? legacyFormats[name.substring(name.lastIndexOf('.') + 1).toLowerCase()] : null);
+        legacy = source != null;
       } else {
         source = sniffFormat(bytes, name);
       }
@@ -229,9 +230,6 @@ class JobsController extends ChangeNotifier {
     }
     notifyListeners();
     try {
-      if (jobs.any((j) => j.legacy)) {
-        throw Exception('Legacy .doc/.xls/.ppt files cannot be merged. Convert them first.');
-      }
       final title = jobs.length == 1 ? jobs.first.name : 'merged';
       mergedOutput = await converter.merge(
         files: [for (final j in jobs) (j.bytes, j.name, j.source)],
