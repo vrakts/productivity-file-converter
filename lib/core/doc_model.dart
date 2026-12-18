@@ -5,6 +5,10 @@
 /// one reader and one writer per format.
 library;
 
+import 'slide_canvas.dart';
+
+export 'slide_canvas.dart';
+
 class TextRun {
   const TextRun(this.text,
       {this.bold = false, this.italic = false, this.underline = false});
@@ -157,7 +161,7 @@ TableBlock withLocaleNumbers(TableBlock t) {
 DocModel withLocaleNumbersIn(DocModel m) => DocModel(title: m.title, sections: [
       for (final s in m.sections)
         DocSection(s.kind, [for (final b in s.blocks) b is TableBlock ? withLocaleNumbers(b) : b],
-            name: s.name, notes: s.notes)
+            name: s.name, notes: s.notes, canvas: s.canvas)
     ]);
 
 class TableBlock extends DocBlock {
@@ -186,7 +190,7 @@ class PageBreakBlock extends DocBlock {
 enum SectionKind { page, sheet, slide }
 
 class DocSection {
-  DocSection(this.kind, this.blocks, {this.name, this.notes});
+  DocSection(this.kind, this.blocks, {this.name, this.notes, this.canvas});
 
   final SectionKind kind;
   final List<DocBlock> blocks;
@@ -196,6 +200,9 @@ class DocSection {
 
   /// Speaker notes (slides only).
   final String? notes;
+
+  /// Exact look of a slide, when the reader knows it (PDF and image output).
+  final SlideCanvas? canvas;
 }
 
 class DocModel {

@@ -5,6 +5,7 @@ import 'package:xml/xml.dart';
 import '../doc_model.dart';
 import '../util.dart';
 import 'ooxml_rels.dart';
+import 'pptx_canvas.dart';
 
 /// Reads Microsoft PowerPoint (.pptx) files.
 class PptxReader {
@@ -16,6 +17,7 @@ class PptxReader {
     }
     final rels = readRels(pkg, 'ppt/presentation.xml');
     final sections = <DocSection>[];
+    final canvas = PptxCanvasBuilder(pkg, pres);
     final ids = pres.rootElement.child('sldIdLst')?.childrenNamed('sldId') ??
         const <XmlElement>[];
     for (final sid in ids) {
@@ -24,7 +26,14 @@ class PptxReader {
       if (path == null) continue;
       final slide = pkg.xml(path);
       if (slide == null) continue;
-      sections.add(_readSlide(pkg, path, slide, sections.length + 1));
+      final s = _readSlide(pkg, path, slide, sections.length + 1);
+      SlideCanvas? look;
+      try {
+        look = canvas.build(path, sections.length + 1);
+      } on Object {
+        look = null; // PDF output falls back to the text layout.
+      }
+      sections.add(DocSection(s.kind, s.blocks, name: s.name, notes: s.notes, canvas: look));
     }
     return DocModel(title: title, sections: sections);
   }

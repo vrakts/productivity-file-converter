@@ -77,6 +77,9 @@ class S {
         'legacyBuiltin' => _t(
             'Office 97-2003 file read by the built-in engine: text, tables, sheets and slides are kept, but not images or exact layout. Install LibreOffice (desktop) for full fidelity.',
             'Αρχείο Office 97-2003 με την ενσωματωμένη μηχανή: διατηρούνται κείμενο, πίνακες, φύλλα και διαφάνειες, όχι εικόνες ή ακριβής διάταξη. Για πλήρη πιστότητα εγκαταστήστε το LibreOffice (desktop).'),
+        'slidesDrawn' => _t(
+            'Slides drawn by the built-in engine: pictures, shapes, colours, backgrounds and tables keep their place. Charts, shadows and 3-D effects are not drawn; install LibreOffice (desktop) for those.',
+            'Οι διαφάνειες σχεδιάστηκαν από την ενσωματωμένη μηχανή: εικόνες, σχήματα, χρώματα, φόντα και πίνακες μένουν στη θέση τους. Γραφήματα, σκιές και τρισδιάστατα εφέ δεν σχεδιάζονται· για αυτά εγκαταστήστε το LibreOffice (desktop).'),
         'builtinFidelity' => _t('Built-in engine: text, headings, lists, tables and basic styles are kept; images are not.',
             'Ενσωματωμένη μηχανή: διατηρούνται κείμενο, επικεφαλίδες, λίστες, πίνακες και βασική μορφοποίηση· όχι εικόνες.'),
         _ => key,
