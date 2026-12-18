@@ -60,12 +60,17 @@ PdfFontData? _fonts() {
     stderr.writeln('Warning: assets/fonts not found; PDF output will only show Latin-1 text.');
     return null;
   }
-  File f(String n) => File('$dir/LiberationSans-$n.ttf');
   ByteData byteDataOf(File file) => file.readAsBytesSync().buffer.asByteData();
-  return PdfFontData(
-    regular: byteDataOf(f('Regular')),
-    bold: byteDataOf(f('Bold')),
-    italic: byteDataOf(f('Italic')),
-    boldItalic: byteDataOf(f('BoldItalic')),
-  );
+  PdfFontData family(String name, [Map<String, PdfFontData> families = const {}]) {
+    File f(String n) => File('$dir/$name-$n.ttf');
+    return PdfFontData(
+      regular: byteDataOf(f('Regular')),
+      bold: byteDataOf(f('Bold')),
+      italic: byteDataOf(f('Italic')),
+      boldItalic: byteDataOf(f('BoldItalic')),
+      families: families,
+    );
+  }
+
+  return family('LiberationSans', {'calibri': family('Carlito'), 'cambria': family('Caladea'), 'times new roman': family('LiberationSerif')});
 }

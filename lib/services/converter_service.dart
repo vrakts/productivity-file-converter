@@ -50,13 +50,22 @@ class ConverterService extends ChangeNotifier {
 
   Future<void> _loadFonts() async {
     try {
-      Future<ByteData> f(String n) => rootBundle.load('assets/fonts/LiberationSans-$n.ttf');
-      _fonts = PdfFontData(
-        regular: await f('Regular'),
-        bold: await f('Bold'),
-        italic: await f('Italic'),
-        boldItalic: await f('BoldItalic'),
-      );
+      Future<PdfFontData> family(String name, [Map<String, PdfFontData> families = const {}]) async {
+        Future<ByteData> f(String n) => rootBundle.load('assets/fonts/$name-$n.ttf');
+        return PdfFontData(
+          regular: await f('Regular'),
+          bold: await f('Bold'),
+          italic: await f('Italic'),
+          boldItalic: await f('BoldItalic'),
+          families: families,
+        );
+      }
+
+      _fonts = await family('LiberationSans', {
+        'calibri': await family('Carlito'),
+        'cambria': await family('Caladea'),
+        'times new roman': await family('LiberationSerif'),
+      });
     } catch (_) {
       _fonts = null; // Falls back to Helvetica.
     }
@@ -132,7 +141,11 @@ class ConverterService extends ChangeNotifier {
     final notes = [
       if (legacyBuiltin) 'legacyBuiltin',
       ...conversionCaveats(from, to),
-      if (to != DocFormat.txt && to != DocFormat.csv && to != DocFormat.md && to != DocFormat.image &&
+      // PowerPoint slides are drawn as they look; other sources keep their
+      // content in the built-in layout.
+      if (from == DocFormat.pptx && !legacy && (to == DocFormat.pdf || to == DocFormat.image))
+        'slidesDrawn'
+      else if (to != DocFormat.txt && to != DocFormat.csv && to != DocFormat.md && to != DocFormat.image &&
           from != DocFormat.pdf && from != DocFormat.image && from.category != FormatCategory.text)
         'builtinFidelity',
     ];

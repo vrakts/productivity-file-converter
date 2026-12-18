@@ -7,11 +7,15 @@
   PR merge once the required checks pass. If the `main` ruleset lists no
   required status checks, wait until every job of the Build workflow is
   green before enabling auto-merge.
-- Bump the version for a release **only when the owner asks for one**.
-  To release, raise `version:` in `pubspec.yaml` (e.g. `1.0.0+1` →
-  `1.1.0+2`: semver before `+`, build number after it, always increasing)
-  in a PR. When that PR merges, the Build workflow publishes GitHub Release
-  `v<version>` with the Android, Windows, Linux, macOS and web builds.
+- Release after every finished feature or bug fix (owner's rule): raise
+  `version:` in `pubspec.yaml` in the same PR (minor for features, patch
+  for fixes; e.g. `1.2.0+3` → `1.3.0+4`: semver before `+`, build number
+  after it, always increasing). When the PR merges, the Build workflow
+  publishes GitHub Release `v<version>` with the Android, Windows, Linux,
+  macOS and web builds. This is free while the repository is public
+  (unlimited Actions minutes on GitHub-hosted runners); if it becomes
+  private, ask the owner before releasing, because macOS minutes count
+  10x against the free plan's monthly quota.
 - Never create or push release tags by hand; the workflow does it.
 
 ## Checks before pushing

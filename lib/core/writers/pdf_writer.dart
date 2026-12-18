@@ -6,16 +6,22 @@ import 'package:pdf/widgets.dart' as pw;
 
 import '../doc_model.dart';
 import '../transforms.dart';
+import 'slide_pdf.dart';
 
 /// TrueType font data for PDF output. Without it the built-in Helvetica is
 /// used, which only covers Latin-1 (no Greek or Cyrillic).
 class PdfFontData {
   const PdfFontData(
-      {required this.regular, required this.bold, required this.italic, required this.boldItalic});
+      {required this.regular, required this.bold, required this.italic, required this.boldItalic, this.families = const {}});
   final ByteData regular;
   final ByteData bold;
   final ByteData italic;
   final ByteData boldItalic;
+
+  /// Fonts standing in for Office fonts in slides, by lower-case Office
+  /// name: 'calibri' (Carlito), 'cambria' (Caladea) and 'times new roman'
+  /// (Liberation Serif), all with the same widths.
+  final Map<String, PdfFontData> families;
 }
 
 enum PdfPageSize { a4, letter }
@@ -45,6 +51,22 @@ class PdfWriter {
             italic: pw.Font.ttf(fonts!.italic),
             boldItalic: pw.Font.ttf(fonts!.boldItalic),
           );
+    if (model.sections.isNotEmpty && model.sections.every((s) => s.canvas != null)) {
+      // Presentations whose look is known: drawn as they are. Anything the
+      // drawing cannot handle falls back to the slide text layout.
+      try {
+        final doc = pw.Document(title: model.title, creator: 'File Converter', theme: theme);
+        final painter = SlidePdfPainter(fonts: fonts);
+        for (final s in model.sections) {
+          doc.addPage(painter.page(s.canvas!));
+        }
+        return await doc.save();
+      } on Object {
+        model = DocModel(title: model.title, sections: [
+          for (final s in model.sections) DocSection(s.kind, s.blocks, name: s.name, notes: s.notes),
+        ]);
+      }
+    }
     final doc = pw.Document(title: model.title, creator: 'File Converter', theme: theme);
     final format = _format;
 

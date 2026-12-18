@@ -1,4 +1,9 @@
-Liberation Sans 2.1.5 fonts. Copyright (c) 2012 Red Hat, Inc. Liberation is a trademark of Red Hat, Inc.
+Liberation Sans 2.1.5 and Liberation Serif fonts. Copyright (c) 2012 Red Hat, Inc. Liberation is a trademark of Red Hat, Inc.
+Carlito fonts. Copyright (c) 2010-2013 by tyPoland Lukasz Dziedzic with Reserved Font Name "Carlito".
+Caladea fonts. Copyright (c) 2012 Carolina Giovagnoli and Andres Torresi, Huerta Tipografica.
+Liberation Serif, Carlito and Caladea are metric-compatible with Times New Roman,
+Calibri and Cambria, used to lay out PowerPoint slides; all families are under
+the license below.
 
 License: SIL-OFL-1.1
 This Font Software is licensed under the SIL Open Font License,
