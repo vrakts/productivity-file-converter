@@ -89,10 +89,19 @@ class ConvertPage extends StatelessWidget {
               const SizedBox(height: 28),
               Text(s.quickActions, style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
               const SizedBox(height: 12),
-              Wrap(spacing: 10, runSpacing: 10, children: [
-                for (final (from, to) in _quick)
-                  _QuickAction(from: from, to: to, onTap: () => _pick(context, from: from, to: to)),
-              ]),
+              // An even grid: equal widths, as many columns as fit.
+              LayoutBuilder(builder: (context, constraints) {
+                const gap = 10.0;
+                final cols = (constraints.maxWidth / 240).floor().clamp(1, 4);
+                final width = (constraints.maxWidth - gap * (cols - 1)) / cols;
+                return Wrap(spacing: gap, runSpacing: gap, children: [
+                  for (final (from, to) in _quick)
+                    SizedBox(
+                      width: width,
+                      child: _QuickAction(from: from, to: to, onTap: () => _pick(context, from: from, to: to)),
+                    ),
+                ]);
+              }),
             ],
             if (hasJobs) ...[
               const SizedBox(height: 16),
@@ -157,16 +166,13 @@ class _QuickAction extends StatelessWidget {
         borderRadius: BorderRadius.circular(14),
         onTap: onTap,
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(10, 10, 16, 10),
-          child: Row(mainAxisSize: MainAxisSize.min, children: [
+          padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+          child: Row(children: [
             FormatBadge(format: from, size: 26),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 8),
-              child: Icon(Icons.arrow_forward_rounded, size: 16, color: scheme.outline),
-            ),
+            const SizedBox(width: 6),
             FormatBadge(format: to, size: 26),
             const SizedBox(width: 12),
-            Flexible(
+            Expanded(
               child: Text('${from.label} → ${to.label}',
                   maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)),
             ),

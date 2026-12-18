@@ -65,7 +65,8 @@ TableBlock? _joinTables(TableBlock a, TableBlock b) {
     final all = [...ba, ...bb].map((e) => [e[0], e[1]]).toList()..sort((p, q) => p[0].compareTo(q[0]));
     final union = <List<double>>[];
     for (final s in all) {
-      if (union.isNotEmpty && s[0] <= union.last[1]) {
+      // Overlapping columns are one; columns that only touch are not.
+      if (union.isNotEmpty && s[0] < union.last[1] - 1) {
         if (s[1] > union.last[1]) union.last[1] = s[1];
       } else {
         union.add(s);
@@ -74,7 +75,7 @@ TableBlock? _joinTables(TableBlock a, TableBlock b) {
     List<int>? mapCols(List<List<double>> cols) {
       final m = [
         for (final c in cols)
-          union.indexWhere((u) => math.min(c[1], u[1]) - math.max(c[0], u[0]) >= 0)
+          union.indexWhere((u) => math.min(c[1], u[1]) - math.max(c[0], u[0]) > 1)
       ];
       return m.toSet().length == m.length && !m.contains(-1) ? m : null;
     }
@@ -129,10 +130,13 @@ class PdfReader {
     final pages = pdf.pages();
     if (pages.isEmpty) throw ConversionException('No pages found in the PDF.');
     final allLines = <List<_Line>>[];
+    final allRules = <List<List<double>>>[];
     for (final page in pages) {
-      allLines.add(_PageText(pdf, page).extract());
+      final text = _PageText(pdf, page);
+      allLines.add(text.extract());
+      allRules.add(text.rules);
     }
-    _dropRunningHeaders(allLines);
+    _dropRunningHeaders(allLines, allRules);
     // Body font size = most common size, weighted by text length.
     final sizes = <int, int>{};
     for (final l in allLines.expand((x) => x)) {
@@ -142,30 +146,62 @@ class PdfReader {
     final body = sizes.isEmpty
         ? 12.0
         : sizes.entries.reduce((a, b) => a.value >= b.value ? a : b).key.toDouble();
-    return PdfPages(pdf.title, [for (final lines in allLines) _paragraphs(lines, body)]);
+    return PdfPages(pdf.title, [
+      for (final (i, lines) in allLines.indexed) _paragraphs(lines, body, allRules[i])
+    ]);
   }
 
   /// Removes headers and footers repeated on most pages (a sheet name, a
   /// company line): the two top-most and bottom-most lines of each page
   /// whose exact text recurs. Page numbers are dropped separately.
-  static void _dropRunningHeaders(List<List<_Line>> pages) {
+  static void _dropRunningHeaders(List<List<_Line>> pages, [List<List<List<double>>>? rules]) {
     if (pages.where((p) => p.isNotEmpty).length < 2) return;
-    String key(_Line l) => l.text.trim();
-    List<_Line> edges(List<_Line> p) {
-      final byY = [...p]..sort((a, b) => b.y.compareTo(a.y));
-      return {...byY.take(2), ...byY.reversed.take(2)}.toList();
+
+    // Visual rows: line pieces at the same height (a table drawn cell by
+    // cell splits one row into many pieces), top and bottom two per page.
+    List<List<_Line>> edgeRows(List<_Line> p) {
+      final rows = <List<_Line>>[];
+      for (final l in [...p]..sort((a, b) => b.y.compareTo(a.y))) {
+        if (rows.isNotEmpty && (rows.last.first.y - l.y).abs() < 1) {
+          rows.last.add(l);
+        } else {
+          rows.add([l]);
+        }
+      }
+      return {...rows.take(2), ...rows.reversed.take(2)}.toList();
+    }
+
+    String key(List<_Line> row) {
+      final segs = row.expand((l) => l.segs).toList()..sort((a, b) => a.x0.compareTo(b.x0));
+      return segs.map((s) => s.text).join(' ').trim();
+    }
+
+    bool tableRow(List<_Line> row, int page) {
+      // Inside a ruled table (a header repeated on every page).
+      final y = row.first.y;
+      if (rules != null &&
+          rules[page].where((r) => r[0] == r[2] && r[1] <= y && r[3] >= y).length >= 2) {
+        return true;
+      }
+      final segs = row.expand((l) => l.segs).toList()..sort((a, b) => a.x0.compareTo(b.x0));
+      final size = row.first.size;
+      var gaps = 0;
+      for (var k = 1; k < segs.length; k++) {
+        if (segs[k].x0 - segs[k - 1].x1 > size * 0.6) gaps++;
+      }
+      return gaps >= 3;
     }
 
     // Same short text at the same height on several pages.
     final counts = <String, int>{};
     final heights = <String, double>{};
-    for (final p in pages) {
-      for (final l in edges(p)) {
-        final k = key(l);
-        if (k.isEmpty || k.length > 80) continue;
+    for (final (pi, p) in pages.indexed) {
+      for (final row in edgeRows(p)) {
+        final k = key(row);
+        if (k.isEmpty || k.length > 80 || tableRow(row, pi)) continue;
         final y = heights[k];
-        if (y != null && (y - l.y).abs() > l.size * 0.5) continue;
-        heights[k] = l.y;
+        if (y != null && (y - row.first.y).abs() > row.first.size * 0.5) continue;
+        heights[k] = row.first.y;
         counts[k] = (counts[k] ?? 0) + 1;
       }
     }
@@ -175,13 +211,18 @@ class PdfReader {
         if (e.value >= 2 && e.value >= pagesWithText * 0.5) e.key
     };
     if (repeated.isEmpty) return;
-    for (final p in pages) {
-      final drop = edges(p)
-          .where((l) => repeated.contains(key(l)) && (heights[key(l)]! - l.y).abs() <= l.size * 0.5)
-          .toSet();
+    for (final (pi, p) in pages.indexed) {
+      final drop = <_Line>{};
+      for (final row in edgeRows(p)) {
+        final k = key(row);
+        if (repeated.contains(k) && !tableRow(row, pi) && (heights[k]! - row.first.y).abs() <= row.first.size * 0.5) {
+          drop.addAll(row);
+        }
+      }
       p.removeWhere(drop.contains);
     }
   }
+
 
   static final _pageNumber = RegExp(
       r'^((page|σελίδα|σελ\.)\s*)?\d{1,4}(\s*(/|of|από|-)\s*\d{1,4})?$',
@@ -359,7 +400,115 @@ class PdfReader {
     return table;
   }
 
-  List<DocBlock> _paragraphs(List<_Line> lines, double body) {
+  /// Page blocks: tables outlined by ruling lines first (each cell read
+  /// whole, however many lines it wraps to), then the rest of the text.
+  List<DocBlock> _paragraphs(List<_Line> lines, double body, [List<List<double>> rules = const []]) {
+    final lattice = rules.isEmpty ? const <_Lattice>[] : _latticeTables(lines, rules);
+    if (lattice.isEmpty) return _flow(lines, body);
+    // Lines and tables in reading order; lines inside a table are consumed.
+    final items = <Object>[];
+    final placed = <_Lattice>{};
+    for (final l in lines) {
+      final outside = <_Seg>[];
+      for (final sg in l.segs) {
+        final t = lattice.where((t) => t.contains(sg, l)).firstOrNull;
+        if (t == null) {
+          outside.add(sg);
+        } else if (placed.add(t)) {
+          items.add(t.table);
+        }
+      }
+      if (outside.length == l.segs.length) {
+        items.add(l);
+      } else if (outside.isNotEmpty) {
+        items.add(_Line(l.y, l.size)
+          ..segs.addAll(outside)
+          ..sb.write(outside.map((x) => x.text).join(' ')));
+      }
+    }
+    final out = <DocBlock>[];
+    var chunk = <_Line>[];
+    for (final it in items) {
+      if (it is _Line) {
+        chunk.add(it);
+      } else {
+        out.addAll(_flow(chunk, body));
+        chunk = [];
+        out.add(it as TableBlock);
+      }
+    }
+    out.addAll(_flow(chunk, body));
+    return out;
+  }
+
+  /// Tables drawn with borders or cell boxes: connected horizontal and
+  /// vertical rules form a grid, and each word goes to the cell under it.
+  List<_Lattice> _latticeTables(List<_Line> lines, List<List<double>> rules) {
+    // Merge collinear pieces.
+    List<List<double>> merge(List<List<double>> rs, bool horizontal) {
+      final key = horizontal ? 1 : 0, a = horizontal ? 0 : 1, b = horizontal ? 2 : 3;
+      final sorted = [...rs]..sort((p, q) => p[key] != q[key] ? p[key].compareTo(q[key]) : p[a].compareTo(q[a]));
+      final out = <List<double>>[];
+      for (final r in sorted) {
+        final last = out.isEmpty ? null : out.last;
+        if (last != null && (last[key] - r[key]).abs() < 1.5 && r[a] <= last[b] + 2) {
+          if (r[b] > last[b]) last[b] = r[b];
+        } else {
+          out.add(List.of(r));
+        }
+      }
+      return out;
+    }
+
+    final hs = merge(rules.where((r) => r[1] == r[3]).toList(), true);
+    final vs = merge(rules.where((r) => r[0] == r[2]).toList(), false);
+    if (hs.length < 2 || vs.length < 3) return const [];
+
+    // Connected components of crossing rules.
+    final parent = List<int>.generate(hs.length + vs.length, (i) => i);
+    int find(int i) => parent[i] == i ? i : (parent[i] = find(parent[i]));
+    for (var i = 0; i < hs.length; i++) {
+      for (var j = 0; j < vs.length; j++) {
+        final h = hs[i], v = vs[j];
+        if (v[0] >= h[0] - 2 && v[0] <= h[2] + 2 && h[1] >= v[1] - 2 && h[1] <= v[3] + 2) {
+          parent[find(i)] = find(hs.length + j);
+        }
+      }
+    }
+    final groups = <int, (List<List<double>>, List<List<double>>)>{};
+    for (var i = 0; i < hs.length; i++) {
+      groups.putIfAbsent(find(i), () => (<List<double>>[], <List<double>>[])).$1.add(hs[i]);
+    }
+    for (var j = 0; j < vs.length; j++) {
+      groups.putIfAbsent(find(hs.length + j), () => (<List<double>>[], <List<double>>[])).$2.add(vs[j]);
+    }
+
+    List<double> cluster(Iterable<double> values) {
+      final v = values.toList()..sort();
+      final out = <double>[];
+      for (final x in v) {
+        if (out.isEmpty || x - out.last > 1.5) out.add(x);
+      }
+      return out;
+    }
+
+    final tables = <_Lattice>[];
+    for (final (gh, gv) in groups.values) {
+      final ys = cluster(gh.map((h) => h[1])).reversed.toList();
+      final xs = cluster(gv.map((v) => v[0]));
+      if (ys.length < 2 || xs.length < 3) continue; // a frame, not a table
+      final t = _Lattice(xs, ys);
+      for (final l in lines) {
+        for (final sg in l.segs) {
+          if (t.contains(sg, l)) t.add(sg, l);
+        }
+      }
+      if (t.build()) tables.add(t);
+    }
+    return tables;
+  }
+
+  List<DocBlock> _flow(List<_Line> lines, double body) {
     final out = <DocBlock>[];
     final para = StringBuffer();
     double? lastY;
@@ -1171,6 +1320,94 @@ String? glyphToUnicode(String name) {
 
 // ------------------------------------------------------------- page text
 
+/// A table found from its grid of rules.
+class _Lattice {
+  _Lattice(this.xs, this.ys);
+
+  /// Column edges, left to right, and row edges, top to bottom.
+  final List<double> xs;
+  final List<double> ys;
+  final _cells = <(int, int), List<(double, _Seg)>>{};
+  late TableBlock table;
+
+  bool contains(_Seg s, _Line l) {
+    final cx = (s.x0 + s.x1) / 2, cy = l.y + l.size * 0.3;
+    return cx > xs.first + 0.5 && cx < xs.last - 0.5 && cy < ys.first - 0.5 && cy > ys.last + 0.5;
+  }
+
+  void add(_Seg s, _Line l) {
+    final cx = (s.x0 + s.x1) / 2, cy = l.y + l.size * 0.3;
+    var c = 0;
+    while (c + 2 < xs.length && cx >= xs[c + 1]) {
+      c++;
+    }
+    var r = 0;
+    while (r + 2 < ys.length && cy <= ys[r + 1]) {
+      r++;
+    }
+    _cells.putIfAbsent((r, c), () => []).add((l.y, s));
+  }
+
+  /// Builds the table; false when the grid holds too little to be one.
+  bool build() {
+    if (_cells.isEmpty) return false;
+    final rows = ys.length - 1, cols = xs.length - 1;
+    final text = List.generate(rows, (_) => List.filled(cols, ''));
+    for (final MapEntry(key: (r, c), value: words) in _cells.entries) {
+      words.sort((a, b) => a.$1 != b.$1 ? b.$1.compareTo(a.$1) : a.$2.x0.compareTo(b.$2.x0));
+      // Lines of the cell, top to bottom.
+      final lines = <List<_Seg>>[];
+      double? y;
+      for (final (wy, w) in words) {
+        if (y == null || (y - wy).abs() > 1.5) {
+          lines.add([]);
+          y = wy;
+        }
+        lines.last.add(w);
+      }
+      final inner = xs[c + 1] - xs[c] - 6;
+      final sb = StringBuffer();
+      for (final (i, line) in lines.indexed) {
+        if (i > 0) {
+          // A single word filling the line was split mid-word by the
+          // writer: join without a space.
+          // Only a word that fills the line to within about a letter and
+          // goes on in lower case was cut by the writer.
+          final prev = lines[i - 1];
+          final next = line.first.text;
+          var split = false;
+          // (A new word would start with a capital; a continuation may be
+          // lower case, a digit or punctuation, as in a URL.)
+          if (prev.length == 1 && next.isNotEmpty && !RegExp(r'^\p{Lu}', unicode: true).hasMatch(next)) {
+            final w = prev.single.x1 - prev.single.x0;
+            final letter = w / math.max(1, prev.single.text.length);
+            split = w >= inner + 6 - 8 - letter * 0.8 ||
+                // Links and compound words break after these characters.
+                RegExp(r'[=/?&_:\-]$').hasMatch(prev.single.text);
+          }
+          if (!split) sb.write(' ');
+        }
+        sb.write(line.map((w) => w.text).join(' '));
+      }
+      text[r][c] = sb.toString();
+    }
+    // Drop rows and columns that stay empty (stray rules).
+    final keepCols = [for (var c = 0; c < cols; c++) if (text.any((r) => r[c].isNotEmpty)) c];
+    final grid = [
+      for (final r in text)
+        if (r.any((v) => v.isNotEmpty)) [for (final c in keepCols) r[c]]
+    ];
+    if (keepCols.length < 2 || grid.isEmpty) return false;
+    final typed = [
+      for (final r in grid) [for (final v in r) Cell.auto(v)]
+    ];
+    final header = typed.length > 1 && typed.first.every((c) => c.number == null && c.text.isNotEmpty);
+    table = TableBlock(typed, headerRow: header);
+    _tableBands[table] = [for (final c in keepCols) [xs[c], xs[c + 1]]];
+    return true;
+  }
+}
+
 /// A run of text on a line with its horizontal extent.
 class _Seg {
   _Seg(this.text, this.x0, this.x1);
@@ -1197,7 +1434,21 @@ class _PageText {
   final Map<String, Object?> page;
 
   final lines = <_Line>[];
+
+  /// Ruling lines and box edges drawn on the page (table borders, cell
+  /// boxes): [x0, y0, x1, y1] in page space, horizontal or vertical.
+  final rules = <List<double>>[];
   final _fontCache = <Object, _Font>{};
+
+  double get _pageArea {
+    final box = pdf.resolve(page['MediaBox']);
+    if (box is List && box.length == 4) {
+      return ((_num(pdf.resolve(box[2])) - _num(pdf.resolve(box[0]))) *
+              (_num(pdf.resolve(box[3])) - _num(pdf.resolve(box[1]))))
+          .abs();
+    }
+    return 612.0 * 792;
+  }
 
   List<_Line> extract() {
     final contents = pdf.resolve(page['Contents']);
@@ -1239,6 +1490,51 @@ class _PageText {
     final ops = <Object?>[];
     var ctm = ctm0;
     final stack = <List<double>>[];
+    // Current path: straight segments and rectangles, in page space.
+    final pathSegs = <List<double>>[];
+    final pathRects = <List<double>>[];
+    List<double>? cur;
+    List<double>? start;
+    final pageArea = _pageArea;
+    List<double> pt(double x, double y) => [
+          x * ctm[0] + y * ctm[2] + ctm[4],
+          x * ctm[1] + y * ctm[3] + ctm[5],
+        ];
+    void addRule(double x0, double y0, double x1, double y1) {
+      if ((y0 - y1).abs() < 1.5 && (x1 - x0).abs() > 2) {
+        rules.add([math.min(x0, x1), (y0 + y1) / 2, math.max(x0, x1), (y0 + y1) / 2]);
+      } else if ((x0 - x1).abs() < 1.5 && (y1 - y0).abs() > 2) {
+        rules.add([(x0 + x1) / 2, math.min(y0, y1), (x0 + x1) / 2, math.max(y0, y1)]);
+      }
+    }
+
+    void commitPath() {
+      for (final r in pathRects) {
+        final w = r[2] - r[0], h = r[3] - r[1];
+        if (w * h > pageArea * 0.9) continue; // a page background, not a border
+        if (h < 2.5) {
+          addRule(r[0], (r[1] + r[3]) / 2, r[2], (r[1] + r[3]) / 2);
+        } else if (w < 2.5) {
+          addRule((r[0] + r[2]) / 2, r[1], (r[0] + r[2]) / 2, r[3]);
+        } else {
+          addRule(r[0], r[1], r[2], r[1]);
+          addRule(r[0], r[3], r[2], r[3]);
+          addRule(r[0], r[1], r[0], r[3]);
+          addRule(r[2], r[1], r[2], r[3]);
+        }
+      }
+      for (final sgm in pathSegs) {
+        addRule(sgm[0], sgm[1], sgm[2], sgm[3]);
+      }
+    }
+
+    void clearPath() {
+      pathSegs.clear();
+      pathRects.clear();
+      cur = null;
+      start = null;
+    }
+
     var tm = _identity;
     var tlm = _identity;
     var font = _Font(pdf, null);
@@ -1313,6 +1609,30 @@ class _PageText {
             final v = ops.sublist(ops.length - 6).map(_num).toList();
             ctm = _mul(v, ctm);
           }
+        case 're':
+          if (ops.length >= 4 && rules.length < 20000) {
+            final v = ops.sublist(ops.length - 4).map(_num).toList();
+            final a = pt(v[0], v[1]), b = pt(v[0] + v[2], v[1] + v[3]);
+            pathRects.add([math.min(a[0], b[0]), math.min(a[1], b[1]), math.max(a[0], b[0]), math.max(a[1], b[1])]);
+          }
+        case 'm':
+          if (ops.length >= 2) cur = start = pt(_num(ops[ops.length - 2]), _num(ops.last));
+        case 'l':
+          if (ops.length >= 2) {
+            final p = pt(_num(ops[ops.length - 2]), _num(ops.last));
+            if (cur != null) pathSegs.add([cur![0], cur![1], p[0], p[1]]);
+            cur = p;
+          }
+        case 'h':
+          if (cur != null && start != null) pathSegs.add([cur![0], cur![1], start![0], start![1]]);
+          cur = start;
+        case 'S' || 's' || 'f' || 'F' || 'f*' || 'B' || 'B*' || 'b' || 'b*':
+          commitPath();
+          clearPath();
+        case 'n':
+          // Clipping paths are not drawn: some writers clip each cell to its
+          // text, which says nothing about the row height.
+          clearPath();
         case 'Tf':
           if (ops.length >= 2) {
             final n = ops[ops.length - 2];

@@ -69,22 +69,7 @@ class AppLogo extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      width: size,
-      height: size,
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(size * 0.3),
-        gradient: const LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [Color(0xFF4F7BE0), Color(0xFF7B4FD6)],
-        ),
-        boxShadow: [
-          BoxShadow(color: const Color(0xFF4F7BE0).withValues(alpha: 0.35), blurRadius: 12, offset: const Offset(0, 4)),
-        ],
-      ),
-      child: Icon(Icons.sync_alt_rounded, color: Colors.white, size: size * 0.55),
-    );
+    return Image.asset('assets/icon/app_icon.png', width: size, height: size, filterQuality: FilterQuality.medium);
   }
 }
 

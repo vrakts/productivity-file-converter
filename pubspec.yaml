@@ -83,6 +83,7 @@ flutter:
     - assets/tessdata/ell.traineddata
     - assets/tessdata/eng.traineddata
     - integration_test/scan_sample.png
+    - assets/icon/app_icon.png
 
   # An image asset can refer to one or more resolution-specific "variants", see
   # https://flutter.dev/to/resolution-aware-images
@@ -111,14 +112,15 @@ flutter:
   # see https://flutter.dev/to/font-from-package
 
 # App icons for every platform: dart run flutter_launcher_icons
+# Sources in assets/icon (drawn by a script; app_icon.png is also the
+# in-app logo and the Linux window icon).
 flutter_launcher_icons:
-  image_path: assets/icon/app_icon.png
+  image_path: assets/icon/app_icon_full.png
   android: true
-  adaptive_icon_background: "#5B66DB"
-  adaptive_icon_foreground: assets/icon/app_icon_foreground.png
+  adaptive_icon_background: assets/icon/android_background.png
+  adaptive_icon_foreground: assets/icon/android_foreground.png
   ios: true
   remove_alpha_ios: true
-  background_color_ios: "#5B66DB"
   web:
     generate: true
     image_path: assets/icon/app_icon.png
@@ -130,4 +132,4 @@ flutter_launcher_icons:
     icon_size: 256
   macos:
     generate: true
-    image_path: assets/icon/app_icon.png
+    image_path: assets/icon/app_icon_macos.png
