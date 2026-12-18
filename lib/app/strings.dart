@@ -56,8 +56,7 @@ class S {
   String get preview => _t('Preview', 'Προεπισκόπηση');
   String get remove => _t('Remove', 'Αφαίρεση');
   String get retry => _t('Retry', 'Ξανά');
-  String get legacyNeedsLo => _t('Old binary Office format: requires LibreOffice (desktop).',
-      'Παλιά δυαδική μορφή Office: απαιτεί LibreOffice (desktop).');
+  String get legacyReady => _t('Office 97-2003 file · Ready', 'Αρχείο Office 97-2003 · Έτοιμο');
   String viaEngine(String engine) => _t('via $engine', 'μέσω $engine');
   String get mergedResult => _t('Merged document', 'Συγχωνευμένο έγγραφο');
 
@@ -75,6 +74,9 @@ class S {
             'Ορισμένες σελίδες είναι σκαναρισμένες εικόνες και παραλείφθηκαν: εγκαταστήστε το Tesseract για να διαβαστούν.'),
         'imageOutput' => _t('One PNG per page; several pages are saved as a ZIP.',
             'Ένα PNG ανά σελίδα· πολλές σελίδες αποθηκεύονται ως ZIP.'),
+        'legacyBuiltin' => _t(
+            'Office 97-2003 file read by the built-in engine: text, tables, sheets and slides are kept, but not images or exact layout. Install LibreOffice (desktop) for full fidelity.',
+            'Αρχείο Office 97-2003 με την ενσωματωμένη μηχανή: διατηρούνται κείμενο, πίνακες, φύλλα και διαφάνειες, όχι εικόνες ή ακριβής διάταξη. Για πλήρη πιστότητα εγκαταστήστε το LibreOffice (desktop).'),
         'builtinFidelity' => _t('Built-in engine: text, headings, lists, tables and basic styles are kept; images are not.',
             'Ενσωματωμένη μηχανή: διατηρούνται κείμενο, επικεφαλίδες, λίστες, πίνακες και βασική μορφοποίηση· όχι εικόνες.'),
         _ => key,
@@ -123,8 +125,8 @@ class S {
       'Δεν βρέθηκε Tesseract. Για να διαβάζονται εικόνες και σκαναρισμένα έγγραφα, εγκαταστήστε το: $install');
   String get recognizing => _t('Recognising text…', 'Αναγνώριση κειμένου…');
   String get legacyNote => _t(
-      'Legacy .doc, .xls and .ppt files can be opened when LibreOffice is installed (desktop).',
-      'Τα παλιά .doc, .xls και .ppt ανοίγουν όταν είναι εγκατεστημένο το LibreOffice (desktop).');
+      'Legacy .doc, .xls and .ppt files open on every platform: text, tables, sheets and slides are read by the built-in engine. With LibreOffice installed (desktop) they also keep images and layout.',
+      'Τα παλιά .doc, .xls και .ppt ανοίγουν σε όλες τις πλατφόρμες: κείμενο, πίνακες, φύλλα και διαφάνειες διαβάζονται από την ενσωματωμένη μηχανή. Με εγκατεστημένο LibreOffice (desktop) διατηρούν και εικόνες και διάταξη.');
   String category(FormatCategory c) => switch (c) {
         FormatCategory.document => _t('Documents', 'Έγγραφα'),
         FormatCategory.spreadsheet => _t('Spreadsheets', 'Λογιστικά φύλλα'),

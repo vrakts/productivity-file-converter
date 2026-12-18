@@ -30,9 +30,7 @@ class _PreviewDialogState extends State<_PreviewDialog> {
   void initState() {
     super.initState();
     final converter = AppScope.of(context).converter;
-    _model = widget.job.legacy
-        ? Future.error(S.of(context).legacyNeedsLo)
-        : converter.read(widget.job.bytes, widget.job.name, widget.job.source);
+    _model = converter.read(widget.job.bytes, widget.job.name, widget.job.source);
   }
 
   @override

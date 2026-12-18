@@ -106,23 +106,31 @@ class ConverterService extends ChangeNotifier {
 
     var source = bytes;
     var engine = 'Built-in';
+    var legacyBuiltin = false;
     if (legacy) {
-      // Old binary formats: LibreOffice turns them into the modern format,
-      // then the built-in engine takes over.
-      if (!libreOfficeAvailable) {
-        throw Exception('LibreOffice is required to read .doc, .xls and .ppt files.');
+      // Old binary formats: with LibreOffice they are first turned into the
+      // modern format; otherwise the built-in .doc/.xls/.ppt readers keep
+      // the text, tables and slides.
+      legacyBuiltin = true;
+      if (libreOfficeAvailable && settings.engine != EngineMode.builtin) {
+        try {
+          source = await LibreOffice.convert(
+            executable: libreOfficeExecutable!,
+            input: bytes,
+            inputName: name,
+            filter: loFilter(from, loFamily(from)!),
+            outExtension: from.extension,
+          );
+          engine = 'LibreOffice + Built-in';
+          legacyBuiltin = false;
+        } catch (_) {
+          source = bytes;
+        }
       }
-      source = await LibreOffice.convert(
-        executable: libreOfficeExecutable!,
-        input: bytes,
-        inputName: name,
-        filter: loFilter(from, loFamily(from)!),
-        outExtension: from.extension,
-      );
-      engine = 'LibreOffice + Built-in';
     }
 
     final notes = [
+      if (legacyBuiltin) 'legacyBuiltin',
       ...conversionCaveats(from, to),
       if (to != DocFormat.txt && to != DocFormat.csv && to != DocFormat.md && to != DocFormat.image &&
           from != DocFormat.pdf && from != DocFormat.image && from.category != FormatCategory.text)

@@ -459,7 +459,7 @@ class _JobTile extends StatelessWidget {
     switch (job.status) {
       case JobStatus.ready:
         return Text(
-          job.legacy ? '${formatBytes(job.size)} · ${s.legacyNeedsLo}' : '${formatBytes(job.size)} · ${s.ready}',
+          '${formatBytes(job.size)} · ${job.legacy ? s.legacyReady : s.ready}',
           maxLines: 2,
           overflow: TextOverflow.ellipsis,
           style: small?.copyWith(color: scheme.onSurfaceVariant),
